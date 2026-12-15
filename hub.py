@@ -6,6 +6,7 @@ offline. Internet, when there is some, is only used to refresh the weather.
 """
 import datetime
 import difflib
+import hashlib
 import json
 import logging
 import math
@@ -25,7 +26,7 @@ from pathlib import Path
 from subprocess import DEVNULL
 
 import sounddevice as sd
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from vosk import KaldiRecognizer, Model as VoskModel
 
 import config
@@ -47,6 +48,7 @@ SAY_WAV = DATA / "say.wav"
 RATE, BLOCK = 16000, 1280            # 80 ms of audio per block
 LISTEN_SECONDS = 7
 AUDIO_EXT = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma"}
+VIDEO_EXT = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".3gp", ".flv", ".ts", ".vob"}
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 WAKE_NAME = config.WAKE_PHRASES[0].title()          # "Hey Magic"
 HINDI = config.REPLY_LANGUAGE == "hindi"
@@ -222,7 +224,9 @@ def music_info():
     path = prop("path")
     if not path:
         return None
-    meta = {str(k).lower(): v for k, v in (prop("metadata") or {}).items()}
+    video = is_video(path)
+    # a video's own title is often an advert from where it was downloaded; its file name is better
+    meta = {} if video else {str(k).lower(): v for k, v in (prop("metadata") or {}).items()}
     title, artist = split_song_name(Path(path).stem)
     pos, count = prop("playlist-pos"), prop("playlist-count") or 0
     upcoming = prop(f"playlist/{pos + 1}/filename") if isinstance(pos, int) and pos + 1 < count else None
@@ -237,7 +241,18 @@ def music_info():
         "count": count,
         "next": split_song_name(Path(upcoming).stem)[0] if upcoming else "",
         "path": path,
+        "video": video,
+        "key": media_key(path),
     }
+
+
+def is_video(path):
+    return Path(path).suffix.lower() in VIDEO_EXT
+
+
+def media_key(path):
+    """A short name for a file, so its real path isn't sent to phones."""
+    return hashlib.sha1(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 cover_cache = {}
@@ -249,6 +264,11 @@ def cover_art(path):
         return cover_cache[path]
     art = None
     try:
+        if is_video(path):
+            import video
+            frame = video.thumbnail(path)
+            cover_cache[path] = ("image/jpeg", frame) if frame else None
+            return cover_cache[path]
         import mutagen
         tags = mutagen.File(path)
         if tags is not None:
@@ -389,13 +409,30 @@ def simplify(latin):
     return " ".join(text.split())
 
 
+def scan_files(folders, endings):
+    found = {}                           # a dict keeps the order and drops repeats
+    for folder in folders:
+        for root, _, files in os.walk(folder):
+            for name in files:
+                if Path(name).suffix.lower() in endings:
+                    found[Path(root, name)] = True
+    return list(found)
+
+
 def scan_music():
-    songs = []
-    for root, _, files in os.walk(config.MUSIC_DIR):
-        for name in files:
-            if Path(name).suffix.lower() in AUDIO_EXT:
-                songs.append(Path(root, name))
-    return songs
+    return scan_files([config.MUSIC_DIR], AUDIO_EXT)
+
+
+def scan_videos():
+    return scan_files([config.VIDEO_DIR, config.MUSIC_DIR], VIDEO_EXT)
+
+
+def inside_library(path):
+    """The path from the songs or videos folder on, so its folder names count in a search too."""
+    for folder in (config.MUSIC_DIR, config.VIDEO_DIR):
+        if Path(folder) in path.parents:
+            return str(path.relative_to(folder))
+    return path.name
 
 
 def fuzzy_overlap(query_tokens, tokens):
@@ -414,7 +451,7 @@ def search_songs(query, songs, artist=False):
     scored = []
     for path in songs:
         title = simplify(path.stem)
-        tokens = simplify(os.path.relpath(path, config.MUSIC_DIR)).split()
+        tokens = simplify(inside_library(path)).split()
         overlap = fuzzy_overlap(q_tokens, tokens)
         if artist:
             score = overlap
@@ -426,25 +463,37 @@ def search_songs(query, songs, artist=False):
     return [path for _, path in scored]
 
 
-def play_music(query="", mode="all"):
-    """mode: "all" (shuffle everything), "artist" (all songs matching query) or "song"."""
-    songs = scan_music()
-    if not songs:
-        return t("There are no songs in the music folder.", "म्यूज़िक फ़ोल्डर में कोई गाना नहीं है।")
+def play_music(query="", mode="all", video=False):
+    """mode: "all" (shuffle everything), "artist" (all that match the query) or "song" (the best match).
+    video: look only at videos. Otherwise songs come first, and videos count when no song fits better."""
+    songs, videos = [] if video else scan_music(), scan_videos()
+    if not songs and not videos:
+        return t("There are no videos in the videos folder." if video else "There are no songs in the music folder.",
+                 "वीडियो फ़ोल्डर में कोई वीडियो नहीं है।" if video else "म्यूज़िक फ़ोल्डर में कोई गाना नहीं है।")
     if mode == "all" or not query.strip():
-        play_files(songs, shuffle=True)
-        return t(f"Shuffling all {len(songs)} songs.", f"सारे {len(songs)} गाने चल रहे हैं।")
+        found = songs or videos
+        play_files(found, shuffle=True)
+        if found is songs:
+            return t(f"Shuffling all {len(found)} songs.", f"सारे {len(found)} गाने चल रहे हैं।")
+        return t(f"Playing all {len(found)} videos.", f"सारे {len(found)} वीडियो चल रहे हैं।")
     if mode == "artist":
         matches = search_songs(query, songs, artist=True)
-        if not matches:
-            return t(f"No songs found for {query}.", "ऐसे कोई गाने नहीं मिले।")
-        play_files(matches, shuffle=True)
-        return t(f"Playing {len(matches)} songs for {query}.", f"{len(matches)} गाने चल रहे हैं।")
-    matches = search_songs(query, songs)
+        if matches:
+            play_files(matches, shuffle=True)
+            return t(f"Playing {len(matches)} songs for {query}.", f"{len(matches)} गाने चल रहे हैं।")
+        matches = search_songs(query, videos, artist=True)
+        if matches:
+            play_files(matches, shuffle=True)
+            return t(f"Playing {len(matches)} videos for {query}.", f"{len(matches)} वीडियो चल रहे हैं।")
+        return t(f"No {'videos' if video else 'songs'} found for {query}.",
+                 "ऐसे कोई वीडियो नहीं मिले।" if video else "ऐसे कोई गाने नहीं मिले।")
+    matches = search_songs(query, songs + videos)
     if not matches:
-        return t(f"No song found matching {query}.", "यह गाना नहीं मिला।")
+        return t(f"No {'video' if video else 'song'} found matching {query}.",
+                 "यह वीडियो नहीं मिला।" if video else "यह गाना नहीं मिला।")
     play_files(matches[:1])
-    return t(f"Playing {matches[0].stem.replace('_', ' ')}.", "गाना चल रहा है।")
+    return t(f"Playing {matches[0].stem.replace('_', ' ')}.",
+             "वीडियो चल रहा है।" if is_video(matches[0]) else "गाना चल रहा है।")
 
 
 def parse_play(query):
@@ -453,6 +502,14 @@ def parse_play(query):
     if query in {"", "music", "some music", "songs", "some songs", "a song", "something",
                  "anything", "my music", "all songs", "all music", "all my songs"}:
         return "play_music", {"query": "", "mode": "all"}
+    if re.fullmatch(r"(?:(?:the|a|some|my|all|any) )*videos?(?: songs?)?", query):
+        return "play_music", {"query": "", "mode": "all", "video": True}
+    of_video = re.match(r"^(?:(?:the|a|some|my|all) )*video(s| songs)?(?: song)? (?:(?:by|from|of|for|called|named) )?(.+)", query)
+    if of_video:
+        return "play_music", {"query": of_video.group(2), "mode": "artist" if of_video.group(1) else "song", "video": True}
+    named_video = re.match(r"^(?:the )?(.+?) video(s| songs)?(?: song)?$", query)
+    if named_video:
+        return "play_music", {"query": named_video.group(1), "mode": "artist" if named_video.group(2) else "song", "video": True}
     by_artist = re.match(r"^(?:songs|music|something|anything) (?:by|from|of) (.+)", query)
     if by_artist:
         return "play_music", {"query": by_artist.group(1), "mode": "artist"}
@@ -1103,9 +1160,10 @@ def help_text():
 
 # What the dashboard's commands panel shows. Every example here is checked against the parsers.
 COMMAND_GUIDE = [
-    {"area": "Play music", "icon": "🎵",
-     "en": ["play music", "play songs by Arijit Singh", "play Tum Hi Ho", "shuffle all songs"],
-     "hi": ["गाना चलाओ", "अरिजीत सिंह के गाने चलाओ", "तुम ही हो चलाओ"]},
+    {"area": "Play music and videos", "icon": "🎵",
+     "en": ["play music", "play songs by Arijit Singh", "play Tum Hi Ho", "shuffle all songs",
+            "play videos · play Tum Hi Ho video"],
+     "hi": ["गाना चलाओ · वीडियो चलाओ", "अरिजीत सिंह के गाने चलाओ", "तुम ही हो का वीडियो चलाओ"]},
     {"area": "Control", "icon": "⏯️",
      "en": ["next · change the track", "previous song", "pause · resume · stop", "restart the song"],
      "hi": ["अगला गाना · गाना बदलो", "पिछला गाना", "रोको · फिर से चलाओ · बंद करो"]},
@@ -1185,7 +1243,7 @@ def run_tool(name, args):
     """Carry out one command. Both the Hindi and the English parser produce these."""
     a = args
     actions = {
-        "play_music": lambda: play_music(a.get("query", ""), a.get("mode", "song")),
+        "play_music": lambda: play_music(a.get("query", ""), a.get("mode", "song"), a.get("video", False)),
         "music_control": lambda: music_control(a.get("action", "")),
         "seek_music": lambda: seek_music(a["seconds"]),
         "song_count": song_count,
@@ -1314,18 +1372,20 @@ def english_parse(text):
     # playing music
     if s == "play" or s.startswith("play "):
         rest = s[5:].strip()
-        if has(r"\b(previous|last) (song|track|one)\b") or rest == "previous":
+        if has(r"\b(previous|last) (song|track|one|video)\b") or rest == "previous":
             return "music_control", {"action": "previous"}
-        if has(r"\bnext (song|track|one)\b") or rest == "next":
+        if has(r"\bnext (song|track|one|video)\b") or rest == "next":
             return "music_control", {"action": "next"}
         if re.fullmatch(r"(it |this |this song |the song |that )?(again|from the (start|beginning))", rest):
             return "music_control", {"action": "restart"}
-        if re.fullmatch(r"(something|anything) else|(another|a different) (song|track)", rest):
+        if re.fullmatch(r"(something|anything) else|(another|a different) (song|track|video)", rest):
             return "music_control", {"action": "next"}
         return parse_play(rest)
     if has(r"\bshuffle\b|\bshuffling\b"):
         if has(r"\b(off|stop|no|don't|disable)\b"):
             return "music_control", {"action": "shuffle_off"}
+        if has(r"\bvideos\b"):
+            return "play_music", {"query": "", "mode": "all", "video": True}
         if has(r"\b(songs|music)\b"):
             return "play_music", {"query": "", "mode": "all"}
         return "music_control", {"action": "shuffle_on"}
@@ -1393,7 +1453,7 @@ def english_parse(text):
         return "seek_music", {"seconds": 30}
     if re.fullmatch(r"(rewind|rewind a bit|go back a bit|back a bit)", s):
         return "seek_music", {"seconds": -30}
-    if has(r"\b(previous|last) (song|track|one)\b") or re.fullmatch(r"(go back|back|previous)", s):
+    if has(r"\b(previous|last) (song|track|one|video)\b") or re.fullmatch(r"(go back|back|previous)", s):
         return "music_control", {"action": "previous"}
     if has(r"\b(restart|start (it )?over|from the (start|beginning)|play (it|this|that) again)\b"):
         return "music_control", {"action": "restart"}
@@ -1407,7 +1467,7 @@ def english_parse(text):
     if has(r"\bhow many songs\b"):
         return "song_count", {}
     if has(r"\b(next|skip)\b") or has(r"\bchange\b.*\b(track|song|music)\b") \
-            or has(r"\b(another|different) (track|song)\b"):
+            or has(r"\b(another|different) (track|song|video)\b"):
         return "music_control", {"action": "next"}
     if has(r"\bpause\b"):
         return "music_control", {"action": "pause"}
@@ -1534,7 +1594,7 @@ def screen_loop():
     while True:
         time.sleep(15)
         try:
-            if config.SCREEN_ON_WHILE_MUSIC and music_is_playing():
+            if music_is_playing() and (config.SCREEN_ON_WHILE_MUSIC or (music_info() or {}).get("video")):
                 mark_used()
             idle = time.time() - last_used
             if idle > config.SCREEN_OFF_MINUTES * 60 and get_state("screen") == "on":
@@ -1621,6 +1681,55 @@ def api_cover():
     if not art:
         return Response(status=404)
     return Response(art[1], mimetype=art[0], headers={"Cache-Control": "max-age=3600"})
+
+
+def playing_file(key):
+    """The file behind a key, only while it is the one playing: nothing else can be fetched."""
+    path = (mpv_send("get_property", "path") or {}).get("data") if music_alive() else None
+    return path if path and is_video(path) and media_key(path) == key else None
+
+
+@app.route("/api/video/<key>")
+def api_video(key):
+    """The playing video, for browsers that can show it themselves (they ask for it in parts)."""
+    path = playing_file(key)
+    if not path:
+        return Response(status=404)
+    return send_file(path, conditional=True, max_age=0)
+
+
+@app.route("/api/frames/<key>")
+def api_frames(key):
+    """The playing video as a stream of pictures, for formats the browser can't show."""
+    import video
+    path = playing_file(key)
+    if not path:
+        return Response(status=404)
+    if not video.streams.acquire(blocking=False):
+        return Response("Too many screens are showing this video.", 503)
+    last = {"asked": 0, "position": 0, "paused": True}
+
+    def where():
+        """The player's position: asked twice a second, worked out in between."""
+        now = time.monotonic()
+        if now - last["asked"] > 0.5:
+            if playing_file(key) is None:
+                return None
+            position = (mpv_send("get_property", "time-pos") or {}).get("data") or 0
+            last.update(asked=time.monotonic(), position=position, paused=not music_is_playing())
+            now = last["asked"]
+        return last["position"] + (0 if last["paused"] else now - last["asked"]), last["paused"]
+
+    def parts():
+        try:
+            for jpeg in video.frames(path, where):
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+        except Exception as error:       # a damaged file must not stop the hub
+            print("Showing the video failed:", error, flush=True)
+
+    response = Response(parts(), mimetype="multipart/x-mixed-replace; boundary=frame")
+    response.call_on_close(video.streams.release)
+    return response
 
 
 @app.route("/api/photos")
@@ -1726,6 +1835,24 @@ def api_settings_save():
         WEATHER_FILE.unlink(missing_ok=True)     # the old city's forecast
     threading.Timer(1, winsys.ask_restart).start()
     return jsonify(saved=True)
+
+
+@app.route("/api/settings/folders")
+def api_folders():
+    """The folder picker on the Settings screen."""
+    try:
+        path, above, inside = winsys.list_folder(request.args.get("path", ""))
+    except OSError:
+        return jsonify(error="That folder can't be opened."), 400
+    songs = videos = 0
+    until = time.monotonic() + 1             # a whole disk would take too long to count
+    for _, _, files in os.walk(path) if path else ():
+        songs += sum(Path(name).suffix.lower() in AUDIO_EXT for name in files)
+        videos += sum(Path(name).suffix.lower() in VIDEO_EXT for name in files)
+        if time.monotonic() > until:
+            break
+    return jsonify(path=path, above=above, folders=[{"name": n, "path": p} for n, p in inside],
+                   songs=songs, videos=videos, allowed=bool(path) and winsys.can_share(path))
 
 
 @app.route("/api/settings/cities")

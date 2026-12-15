@@ -16,12 +16,12 @@ NO_WINDOW = 0x08000000               # CREATE_NO_WINDOW: no black console window
 
 
 def user_folder(name):
-    """The real path of "Music" or "Pictures", also when Windows has moved it (to OneDrive, say)."""
+    """The real path of "Music", "Videos" or "Pictures", also when Windows has moved it (to OneDrive, say)."""
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
-            return os.path.expandvars(winreg.QueryValueEx(key, {"Pictures": "My Pictures", "Music": "My Music"}[name])[0])
+            return os.path.expandvars(winreg.QueryValueEx(key, {"Pictures": "My Pictures", "Music": "My Music", "Videos": "My Video"}[name])[0])
     except (ImportError, OSError, KeyError):
         return os.path.join(os.path.expanduser("~"), name)
 
@@ -31,6 +31,37 @@ def local_path(text):
     Windows sign in to whatever computer it names, so those are refused before being touched."""
     path = os.path.abspath(os.path.expanduser(os.path.expandvars(text.strip().strip('"'))))
     return Path(path) if re.match(r"^[A-Za-z]:[\\/]", path) else None
+
+
+def can_share(path):
+    """False for folders that must never be opened to the network: Windows itself, installed
+    programs, Hall Hub's own folder with the passwords, and whole user folders."""
+    home = Path.home()
+    system = Path(os.environ.get("SystemDrive", "C:") + "\\")
+    closed = [Path(os.environ[name]) for name in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA",
+                                                  "LOCALAPPDATA") if os.environ.get(name)] + [BASE, home / "AppData"]
+    path = Path(os.path.realpath(path))      # a link to a closed folder is closed too
+    return path not in (system, home, home.parent) and not any(path == c or c in path.parents or path in c.parents for c in closed)
+
+
+def list_folder(text):
+    """What the folder picker shows: (path, folder above, [(name, path)]). "" gives the places to start from."""
+    if not text:
+        places = [(name, Path(user_folder(name))) for name in ("Music", "Videos")] + \
+                 [(f"Drive {drive[:2]}", Path(drive)) for drive in os.listdrives()]
+        return "", "", [(name, str(path)) for name, path in places if path.is_dir()]
+    path = local_path(text)
+    if not path or not path.is_dir():
+        raise OSError("That folder isn't there any more.")
+    inside = []
+    with os.scandir(path) as entries:
+        for entry in entries:
+            try:                             # not hidden (2) or system (4) folders
+                if entry.is_dir() and not entry.stat().st_file_attributes & 6 and not entry.name.startswith((".", "$")):
+                    inside.append((entry.name, entry.path))
+            except OSError:
+                continue
+    return str(path), "" if path.parent == path else str(path.parent), sorted(inside, key=lambda item: item[0].lower())
 
 
 # ---------- sound ----------

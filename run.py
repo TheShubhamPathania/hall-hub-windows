@@ -93,12 +93,22 @@ def keep_running(name, make_command, wait=5):
 
 def use_new_settings():
     log("Starting again with new settings")
+    before = config.MUSIC_DIR, config.VIDEO_DIR
     importlib.reload(config)
     settings.apply()
+    if (config.MUSIC_DIR, config.VIDEO_DIR) != before:
+        threading.Thread(target=share_folders, daemon=True).start()
     for name in list(running):
         program = running.pop(name, None)
         if program:
             program.terminate()
+
+
+def share_folders():
+    """Share the newly picked folders. Only an administrator may, so Windows asks for permission."""
+    script = f'-NoProfile -ExecutionPolicy Bypass -File "{BASE}\\share.ps1"'
+    if ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", script, None, 0) <= 32:
+        log("The new folder isn't shared with phones and Macs: permission wasn't given")
 
 
 def hotspot_command():

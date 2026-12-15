@@ -1,11 +1,10 @@
 # Takes Hall Hub's changes to Windows away again. The uninstaller runs this before deleting the files.
 $ErrorActionPreference = 'SilentlyContinue'
-Get-SmbShare | Where-Object Description -eq 'Hall Hub' | Remove-SmbShare -Force
-Remove-NetFirewallRule -Group 'Hall Hub'
-$sid = (Get-LocalUser hallfiles).SID.Value
-foreach ($folder in [Environment]::GetFolderPath('MyMusic'), [Environment]::GetFolderPath('MyPictures')) {
-    if ($sid) { icacls.exe $folder /remove "*$sid" /C /Q | Out-Null }
+foreach ($share in Get-SmbShare | Where-Object Description -eq 'Hall Hub') {
+    icacls.exe $share.Path /remove hallfiles /C /Q | Out-Null
+    Remove-SmbShare $share.Name -Force
 }
+Remove-NetFirewallRule -Group 'Hall Hub'
 Remove-LocalUser hallfiles
 Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList' hallfiles
 Remove-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\icssvc\Settings' PeerlessTimeoutEnabled

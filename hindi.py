@@ -130,6 +130,7 @@ def parse_clock(t):
 
 PLAY = r"(?:चलाओ|बजाओ|सुनाओ|लगाओ|चला दो|बजा दो|सुना दो|लगा दो|चलाइए|बजाइए|सुनाइए|प्ले करो)"
 SONG = r"(?:गाना|गाने|गीत|सॉन्ग|सांग|म्यूजिक|संगीत)"
+VIDEO = r"(?:वीडियो|विडियो)"
 LIST = r"(?:लिस्ट|सूची)"
 
 
@@ -228,7 +229,7 @@ def parse(text):
         if re.search(r"बंद|क्रम से", t):
             return "music_control", {"action": "shuffle_off"}
         if re.search(PLAY, t):
-            return "play_music", {"query": "", "mode": "all"}
+            return "play_music", {"query": "", "mode": "all", **({"video": True} if re.search(VIDEO, t) else {})}
         return "music_control", {"action": "shuffle_on"}
     if re.search(r"पिछला|पिछले|प्रीवियस", t):
         return "music_control", {"action": "previous"}
@@ -248,10 +249,16 @@ def parse(text):
         return "music_control", {"action": "resume"}
     if re.search(r"पॉज|रोको|रुको", t):
         return "music_control", {"action": "pause"}
-    if re.search(r"अगला|अगले|नेक्स्ट|दूसरा गाना|गाना बदलो|बदल दो", t):
+    if re.search(r"अगला|अगले|नेक्स्ट|दूसरा (?:गाना|वीडियो)|(?:गाना|वीडियो) बदलो|बदल दो", t):
         return "music_control", {"action": "next"}
     if re.search(r"कौन ?सा गाना|ये कौन सा|यह कौन सा", t):
         return "music_control", {"action": "what"}
+    if re.fullmatch(rf"(?:कोई |कुछ |सारे )?{VIDEO}(?: {SONG})? {PLAY}", t):
+        return "play_music", {"query": "", "mode": "all", "video": True}
+    m = re.fullmatch(rf"(.+?) (?:(का|के|की) )?{VIDEO}(?: {SONG})? {PLAY}", t)
+    if m:
+        return "play_music", {"query": transliterate(m.group(1)), "mode": "artist" if m.group(2) == "के" else "song",
+                              "video": True}
     if re.fullmatch(rf"(?:कोई |कुछ |सारे )?{SONG} {PLAY}", t):
         return "play_music", {"query": "", "mode": "all"}
     m = re.fullmatch(rf"(.+?) (?:का|के|की) {SONG} {PLAY}", t)

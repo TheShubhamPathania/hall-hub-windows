@@ -3,7 +3,7 @@
 Turn an old Windows laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
 - **Voice assistant**: say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
-- **Music**: finds and plays songs stored on the laptop, through a Bluetooth soundbar.
+- **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. The song's picture or the video itself shows on the dashboard.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
 - **Dashboard**: a photo gallery of stacked cards from any folder you pick, with clock, weather and a to-do list that the assistant manages.
@@ -50,11 +50,13 @@ Press **Alt + F4** to close the dashboard, then open **Hall Hub Settings** on th
 
 If the soundbar drops, the hub reconnects to it every minute.
 
-### 4. Add songs and photos
+### 4. Add songs, videos and photos
 
-Copy songs into the laptop's **Music** folder and photos into **Pictures**. From a Mac: join the **HallHub** Wi‑Fi, then in Finder **Go → Connect to Server** (⌘K) → `smb://hallhub.local`. Sign in as `hallfiles` with the file sharing password.
+Copy songs into the laptop's **Music** folder, videos into **Videos** and photos into **Pictures**. From a Mac: join the **HallHub** Wi‑Fi, then in Finder **Go → Connect to Server** (⌘K) → `smb://hallhub.local`. Sign in as `hallfiles` with the file sharing password.
 
-Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3` work best. Folders inside `Music` are fine.
+Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3` work best. Folders inside are fine, and new files are found straight away. The same goes for videos.
+
+To keep them somewhere else, such as a USB disk, open **Hall Hub Settings**, click **Browse…** next to **Music folder** or **Videos folder**, pick the folder and click **Save**. Windows then asks for permission to share it with your phone and Mac: click **Yes**.
 
 ---
 
@@ -64,7 +66,7 @@ Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3
 
 | What | Address | Sign in |
 |---|---|---|
-| Songs and photos | `smb://hallhub.local` → **Music** or **Pictures** | `hallfiles` + file sharing password |
+| Songs, videos and photos | `smb://hallhub.local` → **Music**, **Videos** or **Pictures** | `hallfiles` + file sharing password |
 | Camera recordings | `smb://hallhub.local` → **Camera recordings** (read-only) | same |
 | Live camera | http://hallhub.local:8081 | `hall` + camera password |
 | Dashboard | http://hallhub.local:8000 | none |
@@ -94,6 +96,7 @@ Everything is understood on the laptop: no internet, no account, no cost per que
 | | |
 |---|---|
 | Play | गाना चलाओ · अरिजीत सिंह के गाने चलाओ · तुम ही हो चलाओ · सारे गाने मिलाकर चलाओ |
+| Videos | वीडियो चलाओ · तुम ही हो का वीडियो चलाओ · अरिजीत सिंह के वीडियो चलाओ · अगला वीडियो |
 | Control | अगला गाना · गाना बदलो · पिछला गाना · रोको · फिर से चलाओ · बंद करो · गाना शुरू से चलाओ |
 | Seek, repeat, shuffle | गाना तीस सेकंड आगे करो · गाना पीछे करो · ये गाना रिपीट करो · रिपीट बंद करो · शफल करो · शफल बंद करो |
 | About the song | कौन सा गाना है · ये गाना किसने गाया है · कितने गाने हैं |
@@ -116,6 +119,7 @@ Song files keep their English names. Hindi song names are converted to Latin let
 | | |
 |---|---|
 | Play | play music · play songs by Arijit Singh · play Tum Hi Ho · shuffle all songs · play something else |
+| Videos | play videos · play Tum Hi Ho video · play videos by Arijit Singh · next video |
 | Control | next · skip · change the track · previous song · go back · pause · resume · stop · restart the song · play it again |
 | Seek, repeat, shuffle | skip ahead thirty seconds · go back ten seconds · fast forward · rewind · repeat this song · turn off repeat · shuffle on · shuffle off |
 | About the song | what song is this · who sings this · how many songs do I have |
@@ -152,12 +156,23 @@ The dashboard shows your photos as stacked cards: the front photo stays for a fe
 
 New photos copied into the folder show up within 5 minutes.
 
+### Songs and videos on the dashboard
+
+While something plays, it takes the gallery's place: a song shows its picture, a video plays there. The photos come back when it stops.
+
+- All the music commands work for videos too: pause, next, skip ahead, volume.
+- "Play Tum Hi Ho" looks at songs first, then videos. Say "play Tum Hi Ho **video**" for the video.
+- Most kinds play: MP4, MOV, MKV, WebM, AVI, WMV, MPG, 3GP and FLV. Ones that Edge can't show, such as old AVI files, are converted while they play, at fewer pictures per second.
+- A song's picture comes from the song file, or from `cover.jpg` or `folder.jpg` in the same folder.
+- On a phone or Mac the dashboard shows the video too, without sound. The sound comes from the laptop.
+- Videos with no sound at all are skipped.
+
 ### Screen sleep
 
 If nobody says "Hey Magic" for 10 minutes, the screen turns off and stays black, so anyone walking into the hall sees a laptop that looks switched off. The security camera keeps recording the whole time.
 
 - Say **"Hey Magic"** and the screen comes back on.
-- While music is playing, the screen stays on.
+- While music is playing, the screen stays on. While a video is playing, it always does.
 - Phones and Macs on the HallHub Wi‑Fi still see the dashboard normally.
 - The laptop's power light stays on, and some webcams have a light that shows while recording.
 
@@ -173,11 +188,11 @@ Change the minutes in **Hall Hub Settings** (`0` keeps the screen on all the tim
 
 ## Settings
 
-Open **Hall Hub Settings** on the laptop's desktop. It has the city, reply language and voice, "Hey Magic" sensitivity, soundbar, screen, hotspot name and password, and camera settings. It also shows the addresses and passwords for your phone and Mac. It only opens on the laptop itself.
+Open **Hall Hub Settings** on the laptop's desktop. It has the music and videos folders, city, reply language and voice, "Hey Magic" sensitivity, soundbar, screen, hotspot name and password, and camera settings. It also shows the addresses and passwords for your phone and Mac. It only opens on the laptop itself.
 
 To stop everything until the next sign-in: **Start → Hall Hub → Stop Hall Hub**.
 
-A few rarer settings, such as another Music folder or a second webcam, are in `C:\hall-hub\config.py`. Open it with Notepad, change it, save it, then double-click `restart.bat` in the same folder. After changing a folder, run the installer again to share it.
+A few rarer settings, such as a second webcam, are in `C:\hall-hub\config.py`. Open it with Notepad, change it, save it, then double-click `restart.bat` in the same folder.
 
 ## Updating
 

@@ -23,6 +23,16 @@
   #cities button { text-align: left; background: #F4F4FD; color: var(--ink); border: 1px solid var(--line); }
   button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
+  .second { background: #ECECFB; color: #3F3FB0; justify-self: start; }
+  .path { overflow-wrap: anywhere; }
+  dialog { width: min(560px, 92vw); height: min(600px, 88vh); border: 0; border-radius: 16px; padding: 0; color: var(--ink); }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(27, 29, 48, .45); }
+  .d-head { padding: 20px 24px 12px; border-bottom: 1px solid var(--line); } .d-head p { margin: 4px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  #folders { flex: 1; overflow: auto; padding: 8px 16px; }
+  #folders button { display: block; width: 100%; text-align: left; background: none; color: var(--ink); font-weight: 400; padding: 9px 10px; }
+  #folders button:hover { background: #F0F0FA; } #folders p { color: var(--muted); padding: 0 10px; }
+  .d-foot { display: flex; gap: 12px; align-items: center; padding: 14px 24px; border-top: 1px solid var(--line); } .d-foot span { flex: 1; color: var(--muted); font-size: 14px; }
   :focus-visible { outline: 3px solid #9D9DF0; outline-offset: 2px; }
   .bar { position: fixed; inset: auto 0 0 0; background: #fff; border-top: 1px solid var(--line); }
   .bar div { max-width: 680px; margin: 0 auto; padding: 14px 20px; display: flex; gap: 16px; align-items: center; }
@@ -38,6 +48,12 @@
   <section><h2>Weather</h2>
     <div class="row"><label for="cityq">City<small id="citynow"></small></label>
       <input id="cityq" placeholder="Type a city, press Enter" autocomplete="off"><div id="cities"></div><div class="problem" data-for="CITY"></div></div>
+  </section>
+  <section><h2>Music and videos</h2>
+    <div class="row"><div>Music folder<small class="path" id="MUSIC_DIR"></small></div>
+      <button type="button" class="second" data-pick="MUSIC_DIR">Browse…</button><div class="problem" data-for="MUSIC_DIR"></div></div>
+    <div class="row"><div>Videos folder<small class="path" id="VIDEO_DIR"></small></div>
+      <button type="button" class="second" data-pick="VIDEO_DIR">Browse…</button><div class="problem" data-for="VIDEO_DIR"></div></div>
   </section>
   <section><h2>Voice</h2>
     <div class="row"><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small></label>
@@ -73,12 +89,17 @@
   </section>
   </form>
 </main>
+<dialog id="picker" aria-labelledby="ptitle">
+  <div class="d-head"><h2 id="ptitle"></h2><p id="ppath"></p></div>
+  <div id="folders"></div>
+  <div class="d-foot"><span id="pcount"></span><button type="button" class="second" id="pcancel">Cancel</button><button type="button" id="pchoose">Use this folder</button></div>
+</dialog>
 <div class="bar"><div><button id="save" form="form">Save</button><span id="message" role="status"></span></div></div>
 <script>
 const $ = (id) => document.getElementById(id);
 let was = {}, city = null;
 
-function read(el) { return el.type === "checkbox" ? el.checked : el.dataset.kind === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value.trim(); }
+function read(el) { return el.tagName === "SMALL" ? el.textContent : el.type === "checkbox" ? el.checked : el.dataset.kind === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value.trim(); }
 function say(text, colour) { $("message").textContent = text; $("message").style.color = `var(--${colour || "muted"})`; }
 
 async function load() {
@@ -87,6 +108,7 @@ async function load() {
   for (const [name, value] of Object.entries(was)) {
     const el = $(name);
     if (!el) continue;
+    if (el.tagName === "SMALL") { el.textContent = value; continue; }
     if (el.type === "checkbox") { el.checked = value; continue; }
     if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === String(value))) el.add(new Option(`As it is now (${value})`, value));
     el.value = value;
@@ -98,6 +120,35 @@ async function load() {
     dt.textContent = what; dd.textContent = value; return [dt, dd];
   }));
 }
+
+// ---------- folder picker ----------
+let picking = null, at = null;
+async function openFolder(path) {
+  const res = await fetch("/api/settings/folders?path=" + encodeURIComponent(path));
+  const data = await res.json();
+  if (!res.ok) { $("pcount").textContent = data.error; return; }
+  at = data;
+  $("ppath").textContent = data.path || "Pick where to look";
+  const row = (label, target) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = () => openFolder(target); return b; };
+  const rows = data.folders.map((f) => row("📁  " + f.name, f.path));
+  if (data.path) rows.unshift(row("⬅  Back", data.above));
+  if (data.path && !data.folders.length) { const p = document.createElement("p"); p.textContent = "No folders inside this one."; rows.push(p); }
+  $("folders").replaceChildren(...rows);
+  $("folders").scrollTop = 0;
+  $("pchoose").disabled = !data.allowed;
+  const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  $("pcount").textContent = !data.path ? "" : data.allowed ? `${n(data.songs, "song")}, ${n(data.videos, "video")} inside` : "Open a folder inside this one";
+}
+document.querySelectorAll("[data-pick]").forEach((b) => { b.onclick = async () => {
+  picking = b.dataset.pick;
+  $("ptitle").textContent = picking === "MUSIC_DIR" ? "Music folder" : "Videos folder";
+  $("picker").showModal();
+  await openFolder($(picking).textContent);
+  if (!at || !$("folders").children.length) await openFolder("");      // the old folder is gone
+}; });
+$("pcancel").onclick = () => $("picker").close();
+$("pchoose").onclick = () => { $(picking).textContent = at.path; $("picker").close(); say("Press Save to use it"); };
+$("picker").addEventListener("close", () => { at = null; $("folders").replaceChildren(); });
 
 async function findCity() {
   const q = $("cityq").value.trim();
@@ -135,10 +186,12 @@ $("form").addEventListener("submit", async (e) => {
       }
       return say("Not saved. See the note in red above.", "red");
     }
-    say("Saved. Hall Hub is restarting…");
+    const shared = "MUSIC_DIR" in changes || "VIDEO_DIR" in changes;
+    const note = shared ? " If Windows asks for permission, click Yes: it shares the new folder with your phone and Mac." : "";
+    say("Saved. Hall Hub is restarting…" + note);
     await new Promise((r) => setTimeout(r, 4000));
     for (let i = 0; i < 60; i++) {
-      try { await load(); city = null; return say("Saved", "green"); } catch { await new Promise((r) => setTimeout(r, 1000)); }
+      try { await load(); city = null; return say("Saved." + note, "green"); } catch { await new Promise((r) => setTimeout(r, 1000)); }
     }
     say("Saved, but Hall Hub hasn't come back. Restart the laptop.", "red");
   } catch { say("Couldn't reach Hall Hub. Is it running?", "red"); }

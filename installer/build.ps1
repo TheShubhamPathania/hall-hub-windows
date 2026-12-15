@@ -26,10 +26,10 @@ function Download($url, $file, $sha256 = '') {
 }
 
 Step 'Hall Hub'
-foreach ($file in 'hub.py', 'hindi.py', 'winsys.py', 'settings.py', 'camera.py', 'run.py', 'config.py', 'hotspot.ps1', 'restart.bat', 'stop.bat', 'README.md', 'static\index.html', 'static\settings.html') {
+foreach ($file in 'hub.py', 'hindi.py', 'winsys.py', 'settings.py', 'video.py', 'camera.py', 'run.py', 'config.py', 'hotspot.ps1', 'restart.bat', 'stop.bat', 'README.md', 'static\index.html', 'static\settings.html') {
     Copy-Item "$Root\$file" "$Dir\$file" -Force
 }
-Copy-Item "$PSScriptRoot\configure.ps1", "$PSScriptRoot\remove.ps1", "$PSScriptRoot\hallhub.ico" $Dir -Force
+Copy-Item "$PSScriptRoot\configure.ps1", "$PSScriptRoot\share.ps1", "$PSScriptRoot\remove.ps1", "$PSScriptRoot\hallhub.ico" $Dir -Force
 
 Step 'Installing Python and the music player'
 $runtime = "$Dir\vc_redist.x64.exe"

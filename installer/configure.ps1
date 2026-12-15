@@ -165,33 +165,7 @@ Step 'File sharing (Finder on a Mac, Files app on an iPhone)'
 # PIN or a Microsoft account, which don't work for file sharing) is never needed.
 $shareUser = 'hallfiles'
 $sharePassword = Saved-Password 'files' 10
-Optional 'File sharing' {
-    $secure = ConvertTo-SecureString $sharePassword -AsPlainText -Force
-    if (Get-LocalUser $shareUser -ErrorAction SilentlyContinue) { Set-LocalUser $shareUser -Password $secure -PasswordNeverExpires $true }
-    else { New-LocalUser $shareUser -Password $secure -PasswordNeverExpires -UserMayNotChangePassword -Description 'Hall Hub file sharing only' | Out-Null }
-    $hide = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
-    if (-not (Test-Path $hide)) { New-Item $hide -Force | Out-Null }
-    Set-ItemProperty $hide $shareUser 0 -Type DWord     # not shown on the sign-in screen
-
-    $shares = @(
-        @{ Name = 'Music'; Path = (Setting 'MUSIC_DIR'); Write = $true },
-        @{ Name = 'Pictures'; Path = (Setting 'GALLERY_DIR'); Write = $true },
-        @{ Name = 'Camera recordings'; Path = $recordings; Write = $false })
-    foreach ($share in $shares) {
-        New-Item -ItemType Directory -Force $share.Path | Out-Null
-        $old = Get-SmbShare $share.Name -ErrorAction SilentlyContinue
-        if ($old -and $old.Description -ne 'Hall Hub') {
-            $null = $Warnings.Add("You already share a folder called '$($share.Name)', so it was left as it is.")
-            continue
-        }
-        if ($old) { Remove-SmbShare $share.Name -Force }
-        $access = if ($share.Write) { 'FullAccess' } else { 'ReadAccess' }
-        $options = @{ Name = $share.Name; Path = $share.Path; Description = 'Hall Hub'; $access = $shareUser }
-        New-SmbShare @options | Out-Null
-        $rights = if ($share.Write) { 'M' } else { 'RX' }
-        Run icacls.exe $share.Path /grant "${shareUser}:(OI)(CI)$rights" /C /Q
-    }
-}
+Optional 'File sharing' { & "$Dir\share.ps1" }
 
 if ($Ssh) {
 Step 'Terminal from your Mac or phone (SSH)'

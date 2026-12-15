@@ -24,6 +24,9 @@ LONGITUDE = 76.69
 # Where your songs are kept (folders inside are fine)
 MUSIC_DIR = user_folder("Music")      # or your own, e.g. r"D:\Songs"
 
+# Videos: "play videos" looks here and in the songs folder
+VIDEO_DIR = user_folder("Videos")
+
 # Gallery: the photos shown as stacked cards, one after another (folders inside are fine).
 # Starting values: you can also change the folder and the seconds from the dashboard on
 # your phone (tap the "Auto-looping" button). Those changes are kept in data/gallery.json.

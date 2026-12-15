@@ -15,6 +15,7 @@ HOME = Path(r"C:\hall-hub")
 sys.path.insert(0, str(HOME))
 sys.stdout.reconfigure(encoding="utf-8")
 
+import av                            # noqa: E402
 import cv2                           # noqa: E402
 import numpy as np                   # noqa: E402
 from vosk import KaldiRecognizer, Model   # noqa: E402
@@ -111,6 +112,68 @@ def test_music():
         hub.subprocess.Popen = start
 
 
+def make_video(path, codec, audio, rate=25, seconds=40):
+    """A clip whose brightness says which second it is."""
+    with av.open(str(path), "w") as file:
+        picture = file.add_stream(codec, rate=rate)
+        picture.width, picture.height, picture.pix_fmt = 640, 360, "yuv420p"
+        sound = file.add_stream(audio, rate=44100)
+        for i in range(seconds * rate):
+            frame = av.VideoFrame.from_ndarray(np.full((360, 640, 3), i // rate * 6, "uint8"), format="rgb24")
+            file.mux(picture.encode(frame))
+        file.mux(picture.encode(None))
+        silence = av.AudioFrame.from_ndarray(np.zeros((1, 1152 * 2), "int16"), format="s16", layout="stereo")
+        silence.sample_rate = 44100
+        resampler = av.AudioResampler(format=sound.format, layout="stereo", rate=44100,
+                                      frame_size=sound.codec_context.frame_size or 1152)
+        for i in range(seconds * 44100 // 1152):
+            silence.pts = i * 1152
+            for part in resampler.resample(silence):
+                file.mux(sound.encode(part))
+        file.mux(sound.encode(None))
+
+
+def test_video():
+    videos = Path(config.VIDEO_DIR)
+    videos.mkdir(exist_ok=True)
+    make_video(videos / "Kesariya (Official Video).mp4", "libx264", "aac")
+    make_video(videos / "Old Wedding.avi", "mpeg4", "mp2")
+    web, start = hub.app.test_client(), subprocess.Popen
+    hub.subprocess.Popen = lambda args, **kw: start([args[0], "--ao=null", *args[1:]], **kw)     # no speaker here
+    try:
+        for command, title in ((hub.english_parse("play kesariya"), "Kesariya (Official Video)"),
+                               (hindi.parse("ओल्ड वेडिंग का वीडियो चलाओ"), "Old Wedding"),
+                               (hub.english_parse("play old wedding video"), "Old Wedding")):
+            print(command, hub.run_tool(*command))
+            deadline = time.time() + 20
+            while not (hub.music_is_playing() and (hub.music_info() or {}).get("position", 0) > 0.5):
+                assert time.time() < deadline, "the video's sound didn't start"
+                time.sleep(0.2)
+            song = web.get("/api/state").json["song"]
+            assert song["video"] and song["title"] == title and "path" not in song, song
+            part = web.get("/api/video/" + song["key"], headers={"Range": "bytes=0-99"})
+            assert part.status_code == 206 and len(part.data) == 100, part.status
+            assert web.get("/api/video/0123456789abcdef").status_code == 404
+            assert web.get("/api/cover").mimetype == "image/jpeg"
+            hub.mpv_send("seek", 20, "absolute")
+            time.sleep(1)
+            stream = web.get("/api/frames/" + song["key"], buffered=False)
+            parts = iter(stream.response)
+            for _ in range(20):
+                jpeg = next(parts).split(b"\r\n\r\n", 1)[1]
+            second = cv2.imdecode(np.frombuffer(jpeg, "uint8"), 1).mean() / 6
+            heard = hub.mpv_send("get_property", "time-pos")["data"]
+            stream.close()
+            print(f"  picture from second {second:.1f}, sound at {heard:.1f}")
+            assert abs(second - int(heard)) < 1.3, "picture and sound are apart"
+        assert "videos" in hub.run_tool(*hub.english_parse("play videos")) or hub.HINDI
+        assert hub.music_info()["count"] == 2
+        hub.stop_music()
+        assert web.get("/api/state").json["song"] is None
+    finally:
+        hub.subprocess.Popen = start
+
+
 def test_camera():
     recorder = camera.Recorder()
     still = np.full((720, 1280, 3), 90, "uint8")
@@ -189,17 +252,36 @@ def check_settings(dash):
     city = json.loads(answer)["cities"][0]
     print("City:", city)
     assert city["hindi"] == "शिमला", city
+    start = json.loads(get(dash + "/api/settings/folders")[1])
+    assert any(f["path"] == "C:\\" for f in start["folders"]), start
+    songs = Path("C:\\मेरे गाने")
+    songs.mkdir(exist_ok=True)
+    (songs / "one.mp3").write_bytes(b"x")
+    quoted = urllib.request.quote
+    top = json.loads(get(dash + "/api/settings/folders?path=" + quoted("C:\\"))[1])
+    assert not top["allowed"] and str(songs) in [f["path"] for f in top["folders"]], top
+    inside = json.loads(get(dash + "/api/settings/folders?path=" + quoted(str(songs)))[1])
+    assert inside["allowed"] and inside["songs"] == 1 and inside["above"] == "C:\\", inside
+    for closed in ("C:\\", "C:\\Windows\\Media", "C:\\hall-hub\\data", str(Path.home()), "C:\\not there", r"\\other\share"):
+        assert get(dash + "/api/settings", {"MUSIC_DIR": closed})[0] == 400, closed
     assert get(dash + "/api/settings", {
+        "MUSIC_DIR": str(songs),
         "CITY": city["name"], "CITY_HINDI": city["hindi"], "LATITUDE": city["latitude"], "LONGITUDE": city["longitude"],
         "REPLY_LANGUAGE": "english", "hotspot_password": "new password 1"})[0] == 200
     time.sleep(4)
     wait_for(dash + "/api/state", 200)
     after = json.loads(get(dash + "/api/settings")[1])
+    assert after["values"]["MUSIC_DIR"] == str(songs), after
     assert after["values"]["CITY"] == "Shimla" and after["hotspot_password"] == "new password 1", after
     deadline = time.time() + 60
     while "Hub: Hall hub ready." not in (HOME / "data" / "hub.log").read_text(encoding="utf-8"):
         assert time.time() < deadline, "the hub didn't start again in English"
         time.sleep(1)
+    shared = ""
+    while shared != str(songs):
+        assert time.time() < deadline + 30, f"the new folder isn't shared: {shared}"
+        shared = subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-SmbShare Music).Path"],
+                                capture_output=True, encoding="utf-8").stdout.strip()
 
 
 def test_whole_thing():

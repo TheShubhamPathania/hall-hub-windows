@@ -45,7 +45,7 @@ jobs:
       - name: File sharing
         run: |
           $password = (Get-Content C:\hall-hub\data\files-password.txt -Raw).Trim()
-          foreach ($share in 'Music', 'Pictures', 'Camera recordings') {
+          foreach ($share in 'Music', 'Videos', 'Pictures', 'Camera recordings') {
             net use "\\127.0.0.1\$share" $password "/user:$env:COMPUTERNAME\hallfiles"
             if ($LASTEXITCODE) { throw "could not sign in to $share" }
           }
@@ -60,7 +60,9 @@ jobs:
           Start-Process C:\hall-hub\python\pythonw.exe 'C:\hall-hub\run.py'
           Start-Sleep 15
           $before = Get-Content C:\hall-hub\data\*-password.txt, C:\hall-hub\data\settings.json -Raw
-          Add-Content C:\hall-hub\config.py "`n# my own change"
+          # as left by version 1.0, which had no videos yet
+          $old = [IO.File]::ReadAllText('C:\hall-hub\config.py') -replace '(?m)^VIDEO_DIR.*$', ''
+          [IO.File]::WriteAllText('C:\hall-hub\config.py', "$old`n# my own change")
           $p = Start-Process build\HallHubSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\update.log' -Wait -PassThru
           if ($p.ExitCode) { Get-Content build\update.log -Tail 40; throw "exit code $($p.ExitCode)" }
           if (-not (Select-String '^Finished' C:\hall-hub\data\setup.log)) { throw 'setting up Windows failed' }

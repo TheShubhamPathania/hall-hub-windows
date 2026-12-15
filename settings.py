@@ -2,9 +2,11 @@
 over the starting values in config.py, so nobody has to edit that file."""
 import json
 import re
+import sys
 from pathlib import Path
 
 import config
+import winsys
 
 DATA = Path(__file__).resolve().parent / "data"
 FILE = DATA / "settings.json"
@@ -43,6 +45,15 @@ def yes_no(value):
     return value
 
 
+def folder(value):
+    path = winsys.local_path(str(value))
+    if not path:
+        raise ValueError("Pick a folder on this laptop or a USB disk.")
+    if not winsys.can_share(path):
+        raise ValueError("This folder belongs to Windows or is too broad. Pick a folder inside it.")
+    return str(path)
+
+
 def wifi_name(value):
     value = text(32)(value)
     if len(value.encode("utf-8")) > 32 or '"' in value:
@@ -53,6 +64,7 @@ def wifi_name(value):
 CHECKS = {
     "CITY": text(60, empty=False), "CITY_HINDI": text(60, empty=False),
     "LATITUDE": number(-90, 90), "LONGITUDE": number(-180, 180),
+    "MUSIC_DIR": folder, "VIDEO_DIR": folder,
     "REPLY_LANGUAGE": choice("hindi", "english"),
     "HINDI_VOICE": choice("hi_IN-priyamvada-medium.onnx", "hi_IN-rohan-medium.onnx"),
     "WAKE_CONFIDENCE": number(0.3, 0.95),
@@ -67,12 +79,20 @@ CHECKS = {
 def saved():
     try:
         values = json.loads(FILE.read_text(encoding="utf-8"))
-        return {name: CHECKS[name](value) for name, value in values.items() if name in CHECKS}
-    except (OSError, ValueError, TypeError, AttributeError):
-        return {}
+    except (OSError, ValueError):
+        values = {}
+    good = {}
+    for name, value in values.items() if isinstance(values, dict) else ():
+        try:
+            good[name] = CHECKS[name](value)
+        except (KeyError, ValueError, TypeError):
+            print("Ignoring a saved setting:", name, file=sys.stderr, flush=True)
+    return good
 
 
 def apply():
+    if not hasattr(config, "VIDEO_DIR"):     # a config.py from before there were videos
+        config.VIDEO_DIR = winsys.user_folder("Videos")
     for name, value in saved().items():
         setattr(config, name, value)
 
@@ -91,6 +111,8 @@ def save(changes):
         if name in CHECKS:
             try:
                 good[name] = CHECKS[name](value)
+                if CHECKS[name] is folder and not Path(good[name]).is_dir():
+                    raise ValueError("That folder isn't there.")
             except (ValueError, TypeError) as error:
                 problems[name] = str(error) if isinstance(error, ValueError) and "literal" not in str(error) \
                     and "convert" not in str(error) else "Type a number."

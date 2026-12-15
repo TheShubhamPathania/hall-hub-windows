@@ -31,7 +31,7 @@ AlwaysRestart=yes
 UsedUserAreasWarning=no
 
 [Messages]
-WelcomeLabel2=This sets up the voice assistant, music, security camera, dashboard and Wi-Fi hotspot on this laptop. No internet is needed.%n%nIt also changes a few Windows settings: the laptop stays awake with the lid closed, is renamed to "hallhub", shares your Music and Pictures folders with a password, and starts Hall Hub when you sign in.%n%nUse a laptop that's just for this. You can remove it later in Windows' "Apps" settings.
+WelcomeLabel2=This sets up the voice assistant, music, security camera, dashboard and Wi-Fi hotspot on this laptop. No internet is needed.%n%nIt also changes a few Windows settings: the laptop stays awake with the lid closed, is renamed to "hallhub", shares your Music, Videos and Pictures folders with a password, and starts Hall Hub when you sign in.%n%nUse a laptop that's just for this. You can remove it later in Windows' "Apps" settings.
 
 [Tasks]
 Name: ssh; Description: "Terminal access from a Mac or phone (SSH). Needs internet; most people don't need it"; Flags: unchecked

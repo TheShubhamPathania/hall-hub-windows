@@ -93,6 +93,21 @@
   .g-empty { position: absolute; inset: 10% 12%; display: grid; place-items: center; text-align: center; padding: 4vh;
              border: .3vh dashed rgba(27, 29, 48, .15); border-radius: var(--r); color: var(--muted); font-size: 2.2vh; line-height: 1.5; }
 
+  /* what's playing takes the gallery's place: a video, or a song's picture */
+  .g-now { position: absolute; inset: 0; display: none; place-items: center; z-index: 20; }
+  .gallery.playing .g-now { display: grid; }
+  .gallery.playing .g-card, .gallery.playing .g-empty { visibility: hidden; }
+  .gallery.playing .g-controls { display: none; }
+  .n-box { position: relative; overflow: hidden; border-radius: var(--r); background: linear-gradient(135deg, #6D6BE8, #E5484D 75%, #F0A03C);
+           box-shadow: 0 2.4vh 5vh rgba(48, 46, 92, .22), 0 .4vh 1.2vh rgba(48, 46, 92, .1); }
+  .n-box.is-video { background: #101118; }
+  .n-box > video, .n-box > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .n-box > img.waiting { visibility: hidden; }
+  .n-note { position: absolute; inset: 0; display: grid; place-items: center; font-size: 16vh; color: rgba(255, 255, 255, .92); }
+  .n-box.has-picture .n-note { display: none; }
+  .n-pause { position: absolute; inset: 0; display: none; place-items: center; background: rgba(16, 17, 24, .45); color: #fff; font-size: 8vh; }
+  .n-box.is-paused .n-pause { display: grid; }
+
   /* ---------- to-do ---------- */
   .todo { grid-area: todo; display: flex; flex-direction: column; overflow: hidden; }
   .todo-head { display: flex; align-items: baseline; gap: 1vh; margin: 1.2vh 0 .4vh; }
@@ -278,7 +293,7 @@
   <section class="gallery">
     <div class="label">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M10 8.5v7l5.5-3.5z" fill="currentColor" stroke="none"/></svg>
-      Gallery
+      <span id="glabel">Gallery</span>
     </div>
     <h1 id="gtitle">Photos</h1>
     <div class="g-controls">
@@ -286,7 +301,7 @@
       <button class="g-chip" id="gchip" aria-label="Gallery settings">↻ <span id="gchiptext">Auto-looping · 10s</span><span class="g-count num" id="gcount"></span></button>
       <button class="g-arrow" id="gnext" aria-label="Next photo">›</button>
     </div>
-    <div class="g-stage" id="gstage"></div>
+    <div class="g-stage" id="gstage"><div class="g-now" id="gnow"></div></div>
   </section>
 
   <!-- to-do -->
@@ -448,10 +463,10 @@ function showSong(s) {
   $("ptag").textContent = s.paused ? "Paused" : "Now playing";
   $("ppos").textContent = s.count > 1 ? `${s.index} of ${s.count}` : "";
   $("ptitle").textContent = s.title;
-  $("partist").textContent = [s.artist, s.album].filter(Boolean).join(" · ") || "Unknown artist";
+  $("partist").textContent = [s.artist, s.album].filter(Boolean).join(" · ") || (s.video ? "Video" : "Unknown artist");
   $("pnext").textContent = s.next || "";
   $("plen").textContent = clock(s.duration);
-  const key = s.title + "|" + s.artist + "|" + s.index;
+  const key = s.key + "|" + s.index;
   if (key !== coverKey) {
     coverKey = key;
     $("cover").classList.remove("has-art");
@@ -461,11 +476,84 @@ function showSong(s) {
 }
 $("pcover").onload = () => $("cover").classList.add("has-art");
 $("pcover").onerror = () => $("cover").classList.remove("has-art");
+const songPosition = () => Math.min(song.duration || 0, song.position + (song.paused ? 0 : (performance.now() - songAt) / 1000));
 function songProgress() {
   if (!song) return;
-  const pos = Math.min(song.duration || 0, song.position + (song.paused ? 0 : (performance.now() - songAt) / 1000));
+  const pos = songPosition();
   $("pnow").textContent = clock(pos);
   $("pfill").style.width = song.duration ? (pos / song.duration * 100).toFixed(2) + "%" : "0";
+}
+
+// ---------- what's playing, in the gallery's place ----------
+// The sound always comes from the hub. A video here is silent and is kept in step with it.
+const playing = { key: null, box: null, el: null, ratio: 0, jumped: 0 };
+function showPlaying(s) {
+  const key = s ? `${s.key}|${s.index}` : null;
+  document.querySelector(".gallery").classList.toggle("playing", !!s);
+  $("glabel").textContent = !s ? "Gallery" : s.paused ? "Paused" : "Now playing";
+  $("gtitle").textContent = s ? s.title : gal.title || "Photos";
+  if (key !== playing.key) {
+    if (playing.el && playing.el.tagName === "VIDEO") { playing.el.removeAttribute("src"); playing.el.load(); }   // let go of the file
+    else if (playing.el) playing.el.src = "";
+    Object.assign(playing, { key, box: null, el: null, ratio: 0, jumped: 0 });
+    $("gnow").replaceChildren();
+    if (!s) { started = performance.now(); return; }
+    const box = playing.box = document.createElement("div");
+    box.className = "n-box";
+    box.innerHTML = '<div class="n-note">♪</div><div class="n-pause">❚❚</div>';
+    $("gnow").append(box);
+    if (s.video) showVideo(s.key); else showPicture("/api/cover?song=" + encodeURIComponent(key));
+    fitPlaying();
+  }
+  if (playing.box) playing.box.classList.toggle("is-paused", s.paused);
+  followSound();
+}
+function setPlaying(el) {
+  if (playing.el) playing.el.remove();
+  playing.el = el;
+  playing.box.prepend(el);
+}
+function showPicture(src) {
+  const img = new Image(), box = playing.box;
+  img.className = "waiting"; img.alt = "";
+  img.onload = () => { if (playing.el !== img) return; img.className = ""; box.classList.add("has-picture"); };
+  img.onerror = () => {
+    if (playing.el !== img) return;
+    img.className = "waiting"; box.classList.remove("has-picture");
+    if (src.startsWith("/api/frames/")) showPicture("/api/cover?song=" + encodeURIComponent(playing.key));
+  };
+  setPlaying(img);
+  img.src = src;
+}
+function showVideo(key) {
+  const video = document.createElement("video"), box = playing.box;
+  const convert = () => { if (playing.el === video) showPicture("/api/frames/" + key); };   // the browser can't show this kind
+  box.classList.add("is-video", "has-picture");
+  video.muted = true; video.playsInline = true; video.preload = "auto";
+  video.setAttribute("muted", ""); video.setAttribute("playsinline", "");
+  video.onerror = convert;
+  video.onloadedmetadata = () => { if (!video.videoWidth) convert(); };
+  setPlaying(video);
+  video.src = "/api/video/" + key;
+}
+function followSound() {
+  const video = playing.el;
+  if (!song || !video || video.tagName !== "VIDEO" || !video.videoWidth) return;
+  const at = songPosition(), behind = at - video.currentTime, now = performance.now();
+  if (Math.abs(behind) > 1 && !video.seeking && now - playing.jumped > 1500) {
+    playing.jumped = now;
+    video.currentTime = at;
+  }
+  video.playbackRate = Math.abs(behind) < 0.08 || Math.abs(behind) > 1 ? 1 : 1 + Math.max(-0.1, Math.min(0.1, behind * 0.4));
+  if (song.paused && !video.paused) video.pause();
+  if (!song.paused && video.paused && !video.ended) video.play().catch(() => {});
+}
+function fitPlaying() {
+  if (!playing.box) return;
+  const el = playing.el, ratio = (el.videoWidth || el.naturalWidth) / (el.videoHeight || el.naturalHeight) || (song && song.video ? 16 / 9 : 1);
+  const W = stage.clientWidth * 0.98, H = stage.clientHeight * 0.96, w = Math.min(W, H * ratio);
+  playing.box.style.width = w + "px";
+  playing.box.style.height = w / ratio + "px";
 }
 
 function showAssistant(s) {
@@ -483,6 +571,7 @@ async function refresh() {
     showWeather(s.weather);
     showTodo(s.todo_items || (s.todo || []).map(text => ({ text })));
     showSong(s.song);
+    showPlaying(s.song);
     if (kiosk) { cmdHub = s.panel_left > 0; cmdLeft = s.panel_left; showPanel(); }   // opened by voice
     if (s.gallery) {                       // changed from a phone: follow it here too
       if (s.gallery.folder !== gal.folder) loadPhotos();
@@ -509,6 +598,7 @@ function fit() {
   if (h > H * 0.96) { h = H * 0.96; w = h / 0.66; }
   size = { w, h, x: (W - w * 1.58) / 2 };
   for (const [k, el] of cards) place(el, slotOf(k), false);
+  fitPlaying();
 }
 
 function slotOf(k) {
@@ -571,6 +661,7 @@ function step(d) {
 function progress() {
   if (document.body.classList.contains("kiosk") && document.body.classList.contains("asleep")) { started += 250; return; }   // paused while dark
   songProgress();
+  if (song) { followSound(); fitPlaying(); started += 250; return; }     // photos wait while something plays
   const front = cards.get(cur);
   if (!front) return;
   const fill = front.querySelector(".g-fill"), dot = front.querySelector(".g-dot");
@@ -599,7 +690,8 @@ async function loadPhotos() {
     const changed = data.folder !== gal.folder;
     gal.photos = data.photos;
     gal.folder = data.folder;
-    $("gtitle").textContent = data.title;
+    gal.title = data.title;
+    if (!song) $("gtitle").textContent = data.title;
     if (changed) {
       for (const el of cards.values()) el.remove();
       cards.clear(); cur = 0; started = performance.now(); lastFront = null;
@@ -682,7 +774,9 @@ addEventListener("keydown", event => { if (event.key === "Escape" && (cmdLocal |
 addEventListener("resize", fit);
 fit(); tick(); refresh(); loadPhotos(); loadGuide(); showPanel();
 setInterval(tick, 250);
-setInterval(refresh, 2000);
+(async function keepFresh() {              // a video needs to follow a pause or a skip quickly
+  for (;;) { await new Promise(r => setTimeout(r, song && song.video ? 600 : 2000)); await refresh(); }
+})();
 setInterval(progress, 250);
 setInterval(loadPhotos, 5 * 60 * 1000);
 </script>
