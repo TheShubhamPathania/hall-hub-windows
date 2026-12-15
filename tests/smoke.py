@@ -1,7 +1,8 @@
-"""Checks an installed Hall Hub on real Windows. GitHub runs this after setup.ps1 (see
+"""Checks an installed Hall Hub on real Windows. GitHub runs this after the installer (see
 .github/workflows/windows.yml); those machines have no webcam, microphone, speaker or Wi-Fi."""
 import base64
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -167,6 +168,34 @@ def run(*args):
     return subprocess.Popen([str(HOME / "python" / "pythonw.exe"), str(HOME / "run.py"), *args], cwd=HOME)
 
 
+def check_settings(dash):
+    page = dash + "/settings"
+    assert get(page)[0] == 200
+    before = json.loads(get(dash + "/api/settings")[1])
+    assert before["values"]["CITY"] == "Mohali" and len(before["hotspot_password"]) >= 8, before
+    assert get(page, headers={"Host": "evil.example"})[0] == 403
+    own = socket.gethostbyname(socket.gethostname())
+    assert get(f"http://{own}:8000/settings")[0] == 403, "settings must not open over the network"
+    assert get(f"http://{own}:8000/api/state")[0] == 200
+    status, answer = get(dash + "/api/settings", {"LATITUDE": "x", "hotspot_password": "short"})
+    assert status == 400 and set(json.loads(answer)["problems"]) == {"LATITUDE", "hotspot_password"}, answer
+    status, answer = get(dash + "/api/settings/cities?q=Shimla")
+    city = json.loads(answer)["cities"][0]
+    print("City:", city)
+    assert city["hindi"] == "शिमला", city
+    assert get(dash + "/api/settings", {
+        "CITY": city["name"], "CITY_HINDI": city["hindi"], "LATITUDE": city["latitude"], "LONGITUDE": city["longitude"],
+        "REPLY_LANGUAGE": "english", "hotspot_password": "new password 1"})[0] == 200
+    time.sleep(4)
+    wait_for(dash + "/api/state", 200)
+    after = json.loads(get(dash + "/api/settings")[1])
+    assert after["values"]["CITY"] == "Shimla" and after["hotspot_password"] == "new password 1", after
+    deadline = time.time() + 60
+    while "Hub: Hall hub ready." not in (HOME / "data" / "hub.log").read_text(encoding="utf-8"):
+        assert time.time() < deadline, "the hub didn't start again in English"
+        time.sleep(1)
+
+
 def test_whole_thing():
     dash, cam = "http://127.0.0.1:8000", "http://127.0.0.1:8081/"
     photos = Path(config.GALLERY_DIR, "Goa trip")
@@ -185,6 +214,7 @@ def test_whole_thing():
     assert get(dash + "/api/gallery", {"folder": r"\\somewhere\share"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": r"C:\Windows"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": str(photos)})[0] == 200
+    check_settings(dash)
     time.sleep(15)                       # long enough for a crash loop to show
     assert "ended with code" not in (HOME / "data" / "run.log").read_text(encoding="utf-8"), "something crashed"
     subprocess.run(["cmd", "/c", str(HOME / "restart.bat")], check=True, stdin=subprocess.DEVNULL)

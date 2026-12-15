@@ -14,6 +14,7 @@ import cv2
 from flask import Flask, Response, request
 
 import config
+import settings                      # noqa: F401  (applies the Settings screen's choices)
 
 BASE = Path(__file__).resolve().parent
 PASSWORD_FILE = BASE / "data" / "camera-password.txt"

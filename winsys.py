@@ -198,7 +198,31 @@ def battery():
     return status.percent, "full" if status.percent >= 99 else "plugged"
 
 
+# ---------- starting again ----------
+
+def ask_restart():
+    """Ask run.py to start the hub, camera and hotspot again, with the new settings."""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenEventW.restype = ctypes.c_void_p
+    event = kernel32.OpenEventW(2, 0, "Local\\HallHubRestart")
+    if event:
+        kernel32.SetEvent(ctypes.c_void_p(event))
+
+
 # ---------- bluetooth soundbar ----------
+
+def speaker_names():
+    """Names to pick the soundbar from: "Speakers (JBL Bar 2.1)" gives "JBL Bar 2.1"."""
+    com()
+    from pycaw.pycaw import AudioUtilities
+    devices = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 0xF)
+    names = set()
+    for i in range(devices.GetCount()):
+        label = AudioUtilities.CreateDevice(devices.Item(i)).FriendlyName or ""
+        inside = re.search(r"\((.+)\)$", label)
+        names.add(inside.group(1) if inside else label)
+    return sorted(names - {""})
+
 
 def soundbar_endpoints(name):
     """[(device, connected)] for every speaker entry Windows has for the paired soundbar."""

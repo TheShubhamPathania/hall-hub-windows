@@ -1,5 +1,5 @@
 # Keeps the laptop's own Wi-Fi (Windows "Mobile hotspot") switched on. Started by run.py.
-# With no internet, Windows needs some other network to "share": setup.ps1 adds a pretend
+# With no internet, Windows needs some other network to "share": the installer adds a pretend
 # network card for that. When a phone brings internet, the hotspot moves over to share it.
 param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$PasswordFile, [switch]$Once)
 $ErrorActionPreference = 'Stop'
@@ -62,7 +62,7 @@ while ($true) {
                 } catch { $problems += "'$($network.ProfileName)': $($_.Exception.Message)" }
             }
             if (-not $hotspot) {
-                if (-not $networks) { $problems = @('there is no network to share. Run setup.ps1 again to add the loopback adapter') }
+                if (-not $networks) { $problems = @('there is no network to share. Run HallHubSetup.exe again to add the loopback adapter') }
                 throw ($problems -join '; ')
             }
         }

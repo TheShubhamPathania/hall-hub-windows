@@ -1,30 +1,45 @@
-# Runs the real installer on a clean Windows machine, then tests what it installed.
-name: Windows setup
+# Builds HallHubSetup.exe, installs it on a clean Windows machine and tests what it installed.
+# Pushing a tag such as v1.0.1 then publishes that same file as a release.
+name: Windows installer
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
-  setup:
+  installer:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: powershell
     steps:
       - uses: actions/checkout@v5
-      - name: Install
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
-      - name: Install again (must keep settings and passwords)
+      - name: Collect everything
+        run: .\installer\build.ps1
+      - name: Build the installer
         run: |
-          $before = Get-Content C:\hall-hub\data\passwords.txt -Raw
-          Add-Content C:\hall-hub\config.py "`n# my own change"
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
+          & $iscc /Qp "/DVersion=$version" installer\hallhub.iss
           if ($LASTEXITCODE) { exit 1 }
-          if ((Get-Content C:\hall-hub\data\passwords.txt -Raw) -ne $before) { throw 'passwords changed' }
-          if (-not (Select-String '# my own change' C:\hall-hub\config.py)) { throw 'config.py was overwritten' }
+          Get-Item build\HallHubSetup.exe | Format-List Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HallHubSetup
+          path: build/HallHubSetup.exe
+          compression-level: 0
+          retention-days: 5
+      - name: Install
+        run: |
+          $p = Start-Process build\HallHubSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\install.log' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content build\install.log -Tail 40; throw "exit code $($p.ExitCode)" }
+          if (-not (Select-String '^Finished' C:\hall-hub\data\setup.log)) { throw 'setting up Windows failed' }
+          Get-Content C:\hall-hub\data\summary.txt
       - name: Test
         run: C:\hall-hub\python\python.exe -X utf8 tests\smoke.py
       - name: File sharing
@@ -38,11 +53,35 @@ jobs:
           $blocked = $false
           try { Set-Content '\\127.0.0.1\Camera recordings\x.txt' 'x' -ErrorAction Stop } catch { $blocked = $true }
           if (-not $blocked) { throw 'recordings should be read-only' }
-      - name: Hotspot (no Wi-Fi card here, so it can only show what Windows offers to share)
-        run: |
-          Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
-          powershell -NoProfile -ExecutionPolicy Bypass -File C:\hall-hub\hotspot.ps1 -Name HallHub -PasswordFile C:\hall-hub\data\hotspot-password.txt -Once
+          net use * /delete /y
           if (-not (Get-NetAdapter 'Hall Hub loopback')) { throw 'loopback adapter missing' }
+      - name: Update while it is running (must keep settings and passwords)
+        run: |
+          Start-Process C:\hall-hub\python\pythonw.exe 'C:\hall-hub\run.py'
+          Start-Sleep 15
+          $before = Get-Content C:\hall-hub\data\*-password.txt, C:\hall-hub\data\settings.json -Raw
+          Add-Content C:\hall-hub\config.py "`n# my own change"
+          $p = Start-Process build\HallHubSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\update.log' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content build\update.log -Tail 40; throw "exit code $($p.ExitCode)" }
+          if (-not (Select-String '^Finished' C:\hall-hub\data\setup.log)) { throw 'setting up Windows failed' }
+          $after = Get-Content C:\hall-hub\data\*-password.txt, C:\hall-hub\data\settings.json -Raw
+          if (Compare-Object $before $after) { throw 'settings or passwords changed' }
+          if (-not (Select-String '# my own change' C:\hall-hub\config.py)) { throw 'config.py was overwritten' }
       - name: Logs
         if: always()
-        run: Get-ChildItem C:\hall-hub\data\*.log | ForEach-Object { "===== $($_.Name)"; Get-Content $_ -Encoding UTF8 -Tail 60 }
+        run: Get-ChildItem C:\hall-hub\data\*.log | ForEach-Object { "===== $($_.Name)"; Get-Content $_ -Encoding UTF8 -Tail 60 | Where-Object { $_ -notmatch 'VoskAPI' } }
+      - name: Uninstall
+        run: |
+          Start-Process C:\hall-hub\unins000.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path C:\hall-hub\unins000.exe); $i++) { Start-Sleep 1 }
+          if (Test-Path C:\hall-hub\python) { throw 'programs were left behind' }
+          if (-not (Get-ChildItem C:\hall-hub\recordings -Recurse -Filter *.mp4)) { throw 'recordings should be kept' }
+          if (Get-SmbShare Music -ErrorAction SilentlyContinue) { throw 'still shared' }
+          if (Get-LocalUser hallfiles -ErrorAction SilentlyContinue) { throw 'the file sharing user is still there' }
+          if (Get-NetAdapter 'Hall Hub loopback' -ErrorAction SilentlyContinue) { throw 'the loopback adapter is still there' }
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME build\HallHubSetup.exe --title "Hall Hub $env:GITHUB_REF_NAME" --notes "Download **HallHubSetup.exe** below and double-click it. If Windows says it protected your PC, click **More info**, then **Run anyway**."

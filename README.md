@@ -16,65 +16,41 @@ This is the Windows version of [hall-hub](https://github.com/ShubhamPathania644/
 
 - A laptop with **Windows 10, 64-bit, version 1809 or newer**, with a webcam, mic, Wi‑Fi and Bluetooth. Built for an Intel Pentium with 8 GB RAM.
 - To check: press **Windows + R**, type `winver`, press Enter.
-- About 4 GB of free disk space.
-- **Internet once, for setup**: about 1 GB. Home Wi‑Fi or your phone's hotspot both work.
+- About 3 GB of free disk space. Internet isn't needed, not even for setup.
 - An **administrator** account on the laptop.
 - A Bluetooth soundbar (optional). Without one, the laptop speakers are used.
 
-After setup, only weather updates need internet. The last forecast stays on screen, marked with its date.
+Only weather updates need internet. The last forecast stays on screen, marked with its date.
 
 ---
 
 ## Setup
 
-### 1. Run the installer
+### 1. Install
 
-Right-click the **Start** button, choose **Windows PowerShell**, paste this and press Enter:
+1. Download **[HallHubSetup.exe](https://github.com/ShubhamPathania644/hall-hub-windows/releases/latest/download/HallHubSetup.exe)** and double-click it. You can also download it on another computer and bring it on a USB stick.
+2. Windows may say **"Windows protected your PC"**, because the installer isn't signed with a paid certificate. Click **More info → Run anyway**, then **Yes**.
+3. Click **Next** and **Install**. It takes about 5 to 10 minutes.
+4. It shows your **Wi‑Fi, camera and file sharing passwords**. Take a photo of them. You can see them again in **Hall Hub Settings**.
+5. On the **Start by itself** page, click **Open sign-in settings**, click your name, untick **Users must enter a user name and password**, click **OK**, and type your Windows password twice (not the PIN). Without this, the hub waits at the password screen after a power cut. Anyone who opens the laptop can then use it.
+6. Click **Finish** and let the laptop restart.
 
-```powershell
-cd $env:TEMP
-curl.exe -L -o hall-hub.zip https://github.com/ShubhamPathania644/hall-hub-windows/archive/refs/heads/main.zip
-Expand-Archive hall-hub.zip . -Force
-powershell -ExecutionPolicy Bypass -File .\hall-hub-windows-main\setup.ps1
-```
+The hub, the camera, the HallHub Wi‑Fi and the dashboard appear by themselves within a minute or two.
 
-Click **Yes** when Windows asks for permission. A second window opens and does the work, which takes about 10 to 20 minutes on a normal connection. It:
+The installer puts everything in `C:\hall-hub`. It keeps the laptop awake with the lid closed, names it `hallhub`, opens the hub to your own network in the firewall, and shares the Music, Pictures and recordings folders with a password.
 
-- puts everything in `C:\hall-hub`, with its own Python, so it doesn't touch other programs
-- downloads the English and Hindi speech models and voices
-- sets up the camera, the **HallHub** hotspot, file sharing and SSH, and opens them in the firewall for your own network only
-- stops the laptop from sleeping, also with the lid closed
-- names the laptop `hallhub`
-- starts the hub by itself every time you sign in to Windows
+### 2. Choose your settings
 
-At the end it prints the **hotspot, camera and file sharing passwords**. They're also saved in `C:\hall-hub\data\passwords.txt`. If a part didn't work, it's listed there in yellow. It's safe to run setup again.
-
-### 2. Set your city (optional)
-
-The weather is set to Mohali. To change it, open `C:\hall-hub\config.py` with Notepad (right-click → **Open with** → **Notepad**) and set `CITY`, `CITY_HINDI`, `LATITUDE` and `LONGITUDE`. On Google Maps, right-click your city: the first line shows the latitude and longitude.
+Press **Alt + F4** to close the dashboard, then open **Hall Hub Settings** on the desktop. Pick your city (needs internet), the reply language and anything else, then click **Save**. The **Hall Hub** icon brings the dashboard back.
 
 ### 3. Pair the soundbar (optional)
 
 1. Put the soundbar in pairing mode. On the laptop: **Settings → Devices → Bluetooth & other devices → Add Bluetooth or other device → Bluetooth**, then pick it.
-2. Put its name in `config.py`, as Windows shows it: `SOUNDBAR_NAME = "JBL Bar 2.1"`.
+2. In **Hall Hub Settings**, pick it under **Bluetooth soundbar** and click **Save**.
 
 If the soundbar drops, the hub reconnects to it every minute.
 
-### 4. Make Windows sign in by itself
-
-The hub starts after sign-in, so without this it would wait at the password screen after a power cut.
-
-1. Press **Windows + R**, type `netplwiz`, press Enter.
-2. Click your user name, untick **Users must enter a user name and password to use this computer**, then click **OK**.
-3. Type your Windows password twice. For a Microsoft account, that's the account's password, not the PIN.
-
-Anyone who opens the laptop can then use it without a password.
-
-### 5. Restart the laptop
-
-The hub, the camera, the HallHub Wi‑Fi and the dashboard appear by themselves within a minute or two. **Alt + F4** closes the dashboard if you need the Windows desktop.
-
-### 6. Add songs and photos
+### 4. Add songs and photos
 
 Copy songs into the laptop's **Music** folder and photos into **Pictures**. From a Mac: join the **HallHub** Wi‑Fi, then in Finder **Go → Connect to Server** (⌘K) → `smb://hallhub.local`. Sign in as `hallfiles` with the file sharing password.
 
@@ -92,7 +68,7 @@ Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3
 | Camera recordings | `smb://hallhub.local` → **Camera recordings** (read-only) | same |
 | Live camera | http://hallhub.local:8081 | `hall` + camera password |
 | Dashboard | http://hallhub.local:8000 | none |
-| Terminal | `ssh yourname@hallhub.local` | your Windows user name + password (not the PIN) |
+| Terminal (only if you ticked SSH in the installer) | `ssh yourname@hallhub.local` | your Windows user name + password (not the PIN) |
 
 - **If `hallhub.local` doesn't open**, use `192.168.137.1` instead, for example `http://192.168.137.1:8081`.
 - **iPhone files**: **Files** app → **⋯** → **Connect to Server** → `smb://hallhub.local`.
@@ -185,7 +161,7 @@ If nobody says "Hey Magic" for 10 minutes, the screen turns off and stays black,
 - Phones and Macs on the HallHub Wi‑Fi still see the dashboard normally.
 - The laptop's power light stays on, and some webcams have a light that shows while recording.
 
-Change the minutes with `SCREEN_OFF_MINUTES` in `config.py` (`0` keeps the screen on all the time).
+Change the minutes in **Hall Hub Settings** (`0` keeps the screen on all the time).
 
 ### Security camera
 
@@ -197,52 +173,33 @@ Change the minutes with `SCREEN_OFF_MINUTES` in `config.py` (`0` keeps the scree
 
 ## Settings
 
-Everything is in `C:\hall-hub\config.py`. After a change, save it and double-click **`C:\hall-hub\restart.bat`**. It tells you if there's a mistake in the file. **`stop.bat`** stops everything until the next sign-in.
+Open **Hall Hub Settings** on the laptop's desktop. It has the city, reply language and voice, "Hey Magic" sensitivity, soundbar, screen, hotspot name and password, and camera settings. It also shows the addresses and passwords for your phone and Mac. It only opens on the laptop itself.
 
-| Setting | What it does |
-|---|---|
-| `REPLY_LANGUAGE = "english"` | Replies in English instead of Hindi |
-| `HINDI_VOICE` | `hi_IN-priyamvada-medium.onnx` (default), `hi_IN-pratham-medium.onnx` or `hi_IN-rohan-medium.onnx` (male). Run setup again after changing it (needs internet) |
-| `HOTSPOT_NAME` | The Wi‑Fi name. `""` turns the hotspot off |
-| `MUSIC_DIR`, `GALLERY_DIR` | Other folders, e.g. `r"D:\Songs"`. Run setup again to share the new folder |
-| `GALLERY_SECONDS`, `GALLERY_ORDER` | Seconds per photo and order (see [Gallery](#gallery)) |
-| `SOUNDBAR_NAME` | The Bluetooth soundbar |
-| `DASHBOARD_ON_NETWORK = False` | Dashboard only on the laptop, not on phones |
-| `DASHBOARD_ON_SCREEN = False` | Doesn't open the dashboard on the laptop's screen |
-| `WAKE_CONFIDENCE = 0.8` | Use this if it wakes up by mistake (0.65 to start with) |
-| `SCREEN_OFF_MINUTES = 10` | Minutes with nobody using it before the screen turns off. `0` keeps it on |
-| `SCREEN_ON_WHILE_MUSIC = False` | Lets the screen turn off even while music plays |
-| `CAMERA_NUMBER`, `MOTION_PIXELS`, `KEEP_RECORDINGS_DAYS` | Which webcam, how much movement starts a clip, days kept |
+To stop everything until the next sign-in: **Start → Hall Hub → Stop Hall Hub**.
 
-To change the hotspot password, put a new one (8 characters or more) in `C:\hall-hub\data\hotspot-password.txt`, then run `restart.bat`.
+A few rarer settings, such as another Music folder or a second webcam, are in `C:\hall-hub\config.py`. Open it with Notepad, change it, save it, then double-click `restart.bat` in the same folder. After changing a folder, run the installer again to share it.
 
 ## Updating
 
-Run the four lines from [step 1](#1-run-the-installer) again, then restart. Your settings, passwords, to-do list, alarms, songs and recordings are kept. New settings, if there are any, are in `config-new.py`.
+Download and run the new `HallHubSetup.exe`. Your settings, passwords, to-do list, alarms, songs and recordings are kept.
 
 ## Troubleshooting
 
-To see what's happening, open PowerShell and run:
-
-```powershell
-Get-Content C:\hall-hub\data\hub.log -Encoding UTF8 -Tail 40 -Wait
-```
-
-There's also `camera.log`, `hotspot.log` and `run.log` in the same folder.
+What the hub hears and does is written to `C:\hall-hub\data\hub.log`, which opens in Notepad. The same folder has `camera.log`, `hotspot.log`, `run.log` and `setup.log` (from the installer).
 
 | Problem | Try |
 |---|---|
-| Setup stops with an error | Check the internet, then run it again. It carries on from where it was |
-| "running scripts is disabled" | Use the full `powershell -ExecutionPolicy Bypass -File …` line from step 1 |
-| Nothing starts after sign-in | Double-click `restart.bat`, then look at `run.log` |
+| The installer reports a problem | Run it again. The details are in `setup.log` |
+| Nothing starts after sign-in | Double-click **Hall Hub** on the desktop, then look at `run.log` |
+| Settings page doesn't open | Double-click **Hall Hub** first and wait a minute |
 | HallHub Wi‑Fi doesn't appear | See [the hotspot section](#if-the-hotspot-doesnt-start) |
 | `hallhub.local` not found | Use `192.168.137.1` |
-| Can't sign in to file sharing | User `hallfiles`, with the password from `data\passwords.txt` |
+| Can't sign in to file sharing | User `hallfiles`, with the password shown in **Hall Hub Settings** |
 | "No microphone found" on the dashboard | **Settings → Privacy → Microphone**: turn on access, also for desktop apps. Check the mic in **Settings → System → Sound → Input** |
 | Doesn't wake up | Say "Hey Magic" clearly as two words, closer to the laptop. The log shows `Wake check:` when it hears something close |
 | It didn't understand a command | The log shows what it heard (`Heard:`) and what it did (`Command:`). Speak after the beep |
 | Camera not working | Close other programs that use the webcam. **Settings → Privacy → Camera**: turn on access for desktop apps. Try `CAMERA_NUMBER = 1` |
-| Soundbar doesn't connect | Check that `SOUNDBAR_NAME` matches the name in Bluetooth settings. Remove it there and pair it again |
+| Soundbar doesn't connect | Pick it again in **Hall Hub Settings**. If that doesn't help, remove it in Bluetooth settings and pair it again |
 | Screen turns black but still glows | Some laptops would go to sleep if the screen were switched off, so the hub dims it to 0 instead |
 
 ### If the hotspot doesn't start
@@ -251,9 +208,13 @@ Look at `C:\hall-hub\data\hotspot.log`. The hotspot is Windows' own **Mobile hot
 
 - Update the Wi‑Fi driver from the laptop maker's website, then restart.
 - Some older Wi‑Fi cards can't make a hotspot. A USB Wi‑Fi adapter that supports "AP mode" or "Mobile hotspot" fixes it.
-- Windows needs a network to share, even with no internet. Setup adds a pretend one, **Hall Hub loopback**. If it's missing from **Settings → Network & Internet → Change adapter options**, run setup again.
-- Or skip the hotspot: set `HOTSPOT_NAME = ""` and connect the laptop and your phone to the same router. The router doesn't need internet.
+- Windows needs a network to share, even with no internet. The installer adds a pretend one, **Hall Hub loopback**. If it's missing from **Settings → Network & Internet → Change adapter options**, run the installer again.
+- Or skip the hotspot: empty its name in **Hall Hub Settings** and connect the laptop and your phone to the same router. The router doesn't need internet.
 
 ## Removing it
 
-Run `stop.bat`, then delete the **Hall Hub** shortcut (press **Windows + R**, type `shell:startup`) and the `C:\hall-hub` folder, which also holds the recordings. To stop the file sharing, run `Remove-LocalUser hallfiles` in PowerShell as administrator. Turn the password question back on in `netplwiz`.
+**Settings → Apps → Hall Hub → Uninstall**. It undoes the sharing, hotspot and sleep changes, and asks whether to delete the recordings too. Your songs and photos stay. Turn the password question back on with **Windows + R**, `netplwiz`. The laptop keeps the name `hallhub`.
+
+## Building the installer
+
+GitHub builds and tests it on every push. Pushing a tag such as `v1.0.1` publishes it as a release. By hand, on Windows with Inno Setup 6: run `installer\build.ps1`, then compile `installer\hallhub.iss`.

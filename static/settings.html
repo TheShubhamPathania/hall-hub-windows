@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hall Hub Settings</title>
+<style>
+  :root { --bg: #ECEBF3; --ink: #1B1D30; --muted: #5F627A; --line: #D9D8E4; --accent: #5B5BD6; --red: #C6313A; --green: #1F7F53; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", "Nirmala UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 120px; }
+  h1 { font-size: 28px; margin: 0 0 20px; }
+  section { background: #fff; border-radius: 16px; padding: 20px 24px; margin-bottom: 16px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  .row { display: grid; grid-template-columns: 1fr 280px; gap: 4px 20px; align-items: center; padding: 10px 0; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row small { display: block; color: var(--muted); font-size: 14px; }
+  input:not([type=checkbox]), select { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #A9A8BC; border-radius: 8px; background: #fff; color: inherit; }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+  .problem { grid-column: 1 / -1; color: var(--red); font-size: 14px; }
+  .problem:empty { display: none; }
+  #cities { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+  #cities button { text-align: left; background: #F4F4FD; color: var(--ink); border: 1px solid var(--line); }
+  button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 3px solid #9D9DF0; outline-offset: 2px; }
+  .bar { position: fixed; inset: auto 0 0 0; background: #fff; border-top: 1px solid var(--line); }
+  .bar div { max-width: 680px; margin: 0 auto; padding: 14px 20px; display: flex; gap: 16px; align-items: center; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+  @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hall Hub Settings</h1>
+  <form id="form">
+  <section><h2>Weather</h2>
+    <div class="row"><label for="cityq">City<small id="citynow"></small></label>
+      <input id="cityq" placeholder="Type a city, press Enter" autocomplete="off"><div id="cities"></div><div class="problem" data-for="CITY"></div></div>
+  </section>
+  <section><h2>Voice</h2>
+    <div class="row"><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small></label>
+      <select id="REPLY_LANGUAGE"><option value="hindi">Hindi</option><option value="english">English</option></select></div>
+    <div class="row"><label for="HINDI_VOICE">Hindi voice</label>
+      <select id="HINDI_VOICE"><option value="hi_IN-priyamvada-medium.onnx">Priyamvada (female)</option><option value="hi_IN-rohan-medium.onnx">Rohan (male)</option></select></div>
+    <div class="row"><label for="WAKE_CONFIDENCE">“Hey Magic”</label>
+      <select id="WAKE_CONFIDENCE" data-kind="number"><option value="0.5">Wakes easily (if it misses you)</option><option value="0.65">Normal</option><option value="0.8">Strict (if it wakes by mistake)</option></select></div>
+    <div class="row"><label for="SOUNDBAR_NAME">Bluetooth soundbar<small>Pair it in Windows' Bluetooth settings first. Empty = laptop speakers</small></label>
+      <input id="SOUNDBAR_NAME" list="speakers" autocomplete="off"><datalist id="speakers"></datalist><div class="problem" data-for="SOUNDBAR_NAME"></div></div>
+  </section>
+  <section><h2>Screen</h2>
+    <div class="row"><label for="SCREEN_OFF_MINUTES">Turn off after (minutes)<small>0 keeps it on</small></label>
+      <input id="SCREEN_OFF_MINUTES" type="number" min="0" max="600" data-kind="number"><div class="problem" data-for="SCREEN_OFF_MINUTES"></div></div>
+    <div class="row"><label for="SCREEN_ON_WHILE_MUSIC">Keep it on while music plays</label><input id="SCREEN_ON_WHILE_MUSIC" type="checkbox"></div>
+    <div class="row"><label for="DASHBOARD_ON_SCREEN">Show the dashboard after sign-in</label><input id="DASHBOARD_ON_SCREEN" type="checkbox"></div>
+    <div class="row"><label for="DASHBOARD_ON_NETWORK">Let phones open the dashboard</label><input id="DASHBOARD_ON_NETWORK" type="checkbox"></div>
+  </section>
+  <section><h2>Wi‑Fi hotspot</h2>
+    <div class="row"><label for="HOTSPOT_NAME">Name<small>Empty turns the hotspot off</small></label>
+      <input id="HOTSPOT_NAME" maxlength="32" autocomplete="off"><div class="problem" data-for="HOTSPOT_NAME"></div></div>
+    <div class="row"><label for="hotspot_password">Password<small>8 characters or more</small></label>
+      <input id="hotspot_password" maxlength="63" autocomplete="off" spellcheck="false"><div class="problem" data-for="hotspot_password"></div></div>
+  </section>
+  <section><h2>Security camera</h2>
+    <div class="row"><label for="MOTION_PIXELS">Starts recording on</label>
+      <select id="MOTION_PIXELS" data-kind="number"><option value="40">Small movements</option><option value="100">Normal</option><option value="300">Only big movements</option></select></div>
+    <div class="row"><label for="KEEP_RECORDINGS_DAYS">Keep recordings (days)</label>
+      <input id="KEEP_RECORDINGS_DAYS" type="number" min="1" max="365" data-kind="number"><div class="problem" data-for="KEEP_RECORDINGS_DAYS"></div></div>
+  </section>
+  <section><h2>Sign-in details for your phone and Mac</h2>
+    <dl id="access"></dl>
+  </section>
+  </form>
+</main>
+<div class="bar"><div><button id="save" form="form">Save</button><span id="message" role="status"></span></div></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let was = {}, city = null;
+
+function read(el) { return el.type === "checkbox" ? el.checked : el.dataset.kind === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value.trim(); }
+function say(text, colour) { $("message").textContent = text; $("message").style.color = `var(--${colour || "muted"})`; }
+
+async function load() {
+  const data = await (await fetch("/api/settings")).json();
+  was = { ...data.values, hotspot_password: data.hotspot_password };
+  for (const [name, value] of Object.entries(was)) {
+    const el = $(name);
+    if (!el) continue;
+    if (el.type === "checkbox") { el.checked = value; continue; }
+    if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === String(value))) el.add(new Option(`As it is now (${value})`, value));
+    el.value = value;
+  }
+  $("citynow").textContent = `Now: ${was.CITY}`;
+  $("speakers").replaceChildren(...data.speakers.map((s) => new Option(s)));
+  $("access").replaceChildren(...data.access.flatMap(([what, value]) => {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = what; dd.textContent = value; return [dt, dd];
+  }));
+}
+
+async function findCity() {
+  const q = $("cityq").value.trim();
+  if (!q) return;
+  say("Looking for the city…");
+  const res = await fetch("/api/settings/cities?q=" + encodeURIComponent(q));
+  const found = await res.json();
+  if (!res.ok) return say(found.error, "red");
+  say(found.cities.length ? "Pick your city, then Save" : "No city with that name", found.cities.length ? "muted" : "red");
+  $("cities").replaceChildren(...found.cities.map((c) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = c.label;
+    b.onclick = () => { city = c; $("citynow").textContent = `Chosen: ${c.label}`; $("cities").replaceChildren(); $("cityq").value = ""; say("Press Save to use it"); };
+    return b;
+  }));
+}
+$("cityq").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findCity(); } });
+$("cityq").addEventListener("change", findCity);
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  document.querySelectorAll(".problem").forEach((p) => { p.textContent = ""; });
+  const changes = {};
+  for (const name of Object.keys(was)) if ($(name) && read($(name)) !== was[name]) changes[name] = read($(name));
+  if (city) Object.assign(changes, { CITY: city.name, CITY_HINDI: city.hindi, LATITUDE: city.latitude, LONGITUDE: city.longitude });
+  if (!Object.keys(changes).length) return say("Nothing was changed");
+  $("save").disabled = true;
+  try {
+    const res = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
+    const answer = await res.json();
+    if (!res.ok) {
+      for (const [name, text] of Object.entries(answer.problems || {})) {
+        const p = document.querySelector(`[data-for="${name}"]`);
+        if (p) p.textContent = text;
+      }
+      return say("Not saved. See the note in red above.", "red");
+    }
+    say("Saved. Hall Hub is restarting…");
+    await new Promise((r) => setTimeout(r, 4000));
+    for (let i = 0; i < 60; i++) {
+      try { await load(); city = null; return say("Saved", "green"); } catch { await new Promise((r) => setTimeout(r, 1000)); }
+    }
+    say("Saved, but Hall Hub hasn't come back. Restart the laptop.", "red");
+  } catch { say("Couldn't reach Hall Hub. Is it running?", "red"); }
+  finally { $("save").disabled = false; }
+});
+load().catch(() => say("Couldn't load the settings. Is Hall Hub running?", "red"));
+</script>
+</body>
+</html>

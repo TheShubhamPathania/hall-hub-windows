@@ -1,4 +1,5 @@
-"""Hall Hub settings. Change these, save, then double-click restart.bat."""
+"""Starting values. The usual way to change them is "Hall Hub Settings" on the desktop, and what
+is chosen there wins over this file. After changing this file, double-click restart.bat."""
 from winsys import user_folder
 
 # Wake phrase: the hub answers only after hearing one of these (it ignores "Alexa" and everything else).
@@ -37,8 +38,7 @@ SOUNDBAR_NAME = ""
 # Reply language: "hindi" or "english". Commands are understood in both languages either way;
 # this picks the language of the spoken replies.
 REPLY_LANGUAGE = "hindi"
-# Hindi voices: "hi_IN-priyamvada-medium.onnx", "hi_IN-pratham-medium.onnx",
-# or "hi_IN-rohan-medium.onnx" (male; needs Piper 1.5+). After changing, re-run setup.ps1
+# Hindi voices: "hi_IN-priyamvada-medium.onnx" or "hi_IN-rohan-medium.onnx" (male)
 HINDI_VOICE = "hi_IN-priyamvada-medium.onnx"
 
 # Hotspot: the laptop makes its own Wi-Fi, so your phone and Mac can reach it with no
@@ -55,7 +55,7 @@ RECORDINGS_DIR = r"C:\hall-hub\recordings"
 KEEP_RECORDINGS_DAYS = 30
 MOTION_PIXELS = 100                     # raise it (say 300) if it records when nothing happens
 
-# Speech models (downloaded by setup.ps1)
+# Speech models (part of the installer)
 VOICE = "en_US-lessac-medium.onnx"
 VOSK_MODEL = "vosk-model-small-en-in-0.4"
 VOSK_HINDI_MODEL = "vosk-model-small-hi-0.22"

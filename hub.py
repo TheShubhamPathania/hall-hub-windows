@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -29,6 +30,7 @@ from vosk import KaldiRecognizer, Model as VoskModel
 
 import config
 import hindi
+import settings as saved_settings   # puts the choices from the Settings screen over config.py
 import winsys
 
 BASE = Path(__file__).resolve().parent
@@ -1043,7 +1045,7 @@ def wifi_password():
     try:
         password = (DATA / "hotspot-password.txt").read_text(encoding="utf-8").strip()
     except OSError:
-        return t("I don't know the Wi-Fi password. It's set up by setup.ps1.", "वाईफ़ाई का पासवर्ड नहीं मिला।")
+        return t("I don't know the Wi-Fi password. It's set up by the installer.", "वाईफ़ाई का पासवर्ड नहीं मिला।")
     spelled = " ".join(password)
     return t(f"The Wi-Fi is called {config.HOTSPOT_NAME} and the password is {spelled}.",
              f"वाईफ़ाई का नाम {config.HOTSPOT_NAME} है और पासवर्ड है: {spelled}")
@@ -1676,6 +1678,72 @@ def api_panel():
     else:
         set_state(panel_until=0)
     return jsonify(open=bool(body.get("open")))
+
+
+# ---------- the Settings screen (only on the laptop itself: it shows the passwords) ----------
+
+@app.before_request
+def settings_only_here():
+    """The Host check stops a web site from reaching these pages through the laptop's browser."""
+    if request.path.startswith(("/settings", "/api/settings")) and not (
+            request.remote_addr == "127.0.0.1" and request.host in ("127.0.0.1:8000", "localhost:8000")):
+        return Response("Open Hall Hub Settings on the laptop itself.", 403)
+
+
+@app.route("/settings")
+def settings_page():
+    return send_from_directory(BASE / "static", "settings.html")
+
+
+@app.route("/api/settings")
+def api_settings():
+    def secret(name):
+        try:
+            return (DATA / f"{name}-password.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            return "?"
+    try:
+        speakers = winsys.speaker_names()
+    except Exception as error:           # Windows audio errors come in many types
+        print("Couldn't list the speakers:", error, flush=True)
+        speakers = []
+    name = socket.gethostname().lower()
+    return jsonify(values=saved_settings.current(), hotspot_password=secret("hotspot"), speakers=speakers, access=[
+        ["Dashboard", f"http://{name}.local:8000 or http://192.168.137.1:8000"],
+        ["Live camera", f"http://{name}.local:8081 (user: hall, password: {secret('camera')})"],
+        ["Files", f"smb://{name}.local (user: hallfiles, password: {secret('files')})"]])
+
+
+@app.route("/api/settings", methods=["POST"])
+def api_settings_save():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Nothing to save."), 400
+    problems = saved_settings.save(body)
+    if problems:
+        return jsonify(problems=problems), 400
+    if "LATITUDE" in body:
+        WEATHER_FILE.unlink(missing_ok=True)     # the old city's forecast
+    threading.Timer(1, winsys.ask_restart).start()
+    return jsonify(saved=True)
+
+
+@app.route("/api/settings/cities")
+def api_cities():
+    """Looks a city up by name, with its Hindi name for the Hindi voice."""
+    def look_up(language):
+        query = urllib.parse.urlencode({"name": request.args.get("q", ""), "count": 6, "language": language})
+        with urllib.request.urlopen("https://geocoding-api.open-meteo.com/v1/search?" + query, timeout=15) as reply:
+            return json.load(reply).get("results") or []
+    try:
+        english = look_up("en")
+        in_hindi = {city["id"]: city["name"] for city in look_up("hi")}
+    except (OSError, ValueError):
+        return jsonify(error="Finding a city needs internet. Connect the laptop, then try again."), 503
+    return jsonify(cities=[{
+        "name": c["name"], "hindi": in_hindi.get(c["id"], c["name"]),
+        "latitude": c["latitude"], "longitude": c["longitude"],
+        "label": ", ".join(dict.fromkeys(filter(None, (c["name"], c.get("admin1"), c.get("country")))))} for c in english])
 
 
 @app.route("/photos/<path:name>")

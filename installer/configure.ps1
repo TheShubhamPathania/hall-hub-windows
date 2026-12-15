@@ -1,41 +1,16 @@
-# Hall Hub installer for Windows 10 (64-bit). In PowerShell:
-#   powershell -ExecutionPolicy Bypass -File .\setup.ps1
-# Safe to run again: it keeps your settings, passwords, songs and recordings.
+# Sets Windows up for Hall Hub. HallHubSetup.exe runs this as administrator, hidden, after copying
+# the files; what it did is in data\setup.log. Running the installer again is safe.
 # Keep this file plain ASCII: Windows PowerShell 5.1 misreads anything else.
-param(
-    [string]$ForUser = '',            # set by the script itself when it asks for administrator rights
-    [string]$ComputerName = 'hallhub' # '' keeps the laptop's current name
-)
+param([switch]$Ssh)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Src = $PSScriptRoot
 $Dir = 'C:\hall-hub'
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $Warnings = New-Object System.Collections.ArrayList
+New-Item -ItemType Directory -Force "$Dir\data" | Out-Null
+Start-Transcript "$Dir\data\setup.log" | Out-Null
+trap { Write-Host "FAILED: $_ $($_.InvocationInfo.PositionMessage)"; Stop-Transcript | Out-Null; exit 1 }
 
-# ---------- administrator rights ----------
-$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) {
-    Write-Host 'Setup needs administrator rights. Click Yes in the window that appears.'
-    $again = "-NoProfile -NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`" -ForUser `"$Me`" -ComputerName `"$ComputerName`""
-    Start-Process powershell -Verb RunAs -ArgumentList $again
-    exit
-}
-if ($ForUser -and $ForUser -ne $Me) {
-    Write-Host "You are signed in as $ForUser, but the administrator is $Me." -ForegroundColor Red
-    Write-Host 'Sign in to Windows with an administrator account, then run setup again.'
-    exit 1
-}
-if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Build -lt 17763) {
-    Write-Host 'This needs 64-bit Windows 10, version 1809 or newer. Run Windows Update first.' -ForegroundColor Red
-    exit 1
-}
-if (-not [Environment]::Is64BitProcess) {
-    Write-Host 'Open the normal "Windows PowerShell", not "Windows PowerShell (x86)", and run setup again.' -ForegroundColor Red
-    exit 1
-}
-
-# ---------- helpers ----------
 function Step($text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }
 
 function Run {    # run a program and stop if it fails
@@ -50,17 +25,6 @@ function Optional($what, [scriptblock]$work) {    # a part the rest can live wit
         $null = $Warnings.Add("${what}: $($_.Exception.Message)")
         Write-Host "WARNING: $what didn't work: $($_.Exception.Message)" -ForegroundColor Yellow
     }
-}
-
-function Download($url, $file, $sha256 = '') {
-    Write-Host "Downloading $(Split-Path $file -Leaf)"
-    $part = "$file.part"
-    Run curl.exe --fail --location --retry 5 --retry-delay 3 --silent --show-error --output $part $url
-    if ($sha256 -and (Get-FileHash $part -Algorithm SHA256).Hash -ne $sha256) {
-        Remove-Item $part
-        throw "The download of $url is damaged. Run setup again."
-    }
-    Move-Item $part $file -Force
 }
 
 function New-Password($length) {
@@ -83,88 +47,20 @@ function Saved-Password($name, $length) {
 
 function Setting($name) {    # a value from config.py
     Push-Location $Dir
-    try { $value = & "$Dir\python\python.exe" -X utf8 -c "import config; print(config.$name)" } finally { Pop-Location }
-    if ($LASTEXITCODE -ne 0) { throw 'config.py has a mistake in it (see the message above). Fix it, then run setup again.' }
+    try { $value = & "$Dir\python\python.exe" -X utf8 -c "import config, settings; print(config.$name)" } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw 'config.py has a mistake in it (see the message above). Fix it, then run the installer again.' }
     "$value".Trim()
 }
 
 # ---------- files ----------
-Step 'Copying Hall Hub to C:\hall-hub'
-if (Test-Path "$Dir\python\python.exe") {
-    Start-Process "$Dir\python\python.exe" -ArgumentList "`"$Dir\run.py`"", '--stop' -WorkingDirectory $Dir -WindowStyle Hidden -Wait
-    Start-Sleep 2
-}
-New-Item -ItemType Directory -Force $Dir, "$Dir\data", "$Dir\static" | Out-Null
-if ($Src -ne $Dir) {
-    foreach ($file in 'hub.py', 'hindi.py', 'winsys.py', 'camera.py', 'run.py', 'hotspot.ps1', 'setup.ps1', 'requirements.txt', 'restart.bat', 'stop.bat', 'README.md', 'static\index.html') {
-        Copy-Item "$Src\$file" "$Dir\$file" -Force
-    }
-    if (-not (Test-Path "$Dir\config.py")) { Copy-Item "$Src\config.py" "$Dir\config.py" }
-    elseif ((Get-FileHash "$Src\config.py").Hash -ne (Get-FileHash "$Dir\config.py").Hash) {
-        Copy-Item "$Src\config.py" "$Dir\config-new.py" -Force
-        Write-Host 'Kept your config.py. The newest default settings are in config-new.py, to compare.'
-    }
-}
+Step 'Files'
 # You can change everything in here; the passwords are only for you and administrators
 Run icacls.exe $Dir /grant "${Me}:(OI)(CI)M" /Q
 Run icacls.exe "$Dir\data" /inheritance:r /grant:r "${Me}:(OI)(CI)F" '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q
-
-# ---------- programs ----------
-Step 'Installing Python and the music player (inside C:\hall-hub)'
-$runtime = "$env:TEMP\vc_redist.x64.exe"
-Download 'https://aka.ms/vs/17/release/vc_redist.x64.exe' $runtime
-if ((Get-AuthenticodeSignature $runtime).Status -ne 'Valid') { throw 'The Visual C++ download is damaged. Run setup again.' }
+$runtime = "$Dir\vc_redist.x64.exe"
 $code = (Start-Process $runtime -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru).ExitCode
 if ($code -notin 0, 1638, 3010) { throw "Installing the Visual C++ runtime failed with code $code" }
 Remove-Item $runtime -ErrorAction SilentlyContinue
-
-if (-not (Test-Path "$Dir\python\python.exe")) {
-    $zip = "$env:TEMP\hallhub-python.zip"
-    Download 'https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg' $zip '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8'
-    $unpacked = "$env:TEMP\hallhub-python"
-    Remove-Item $unpacked -Recurse -Force -ErrorAction SilentlyContinue
-    Expand-Archive $zip $unpacked
-    Remove-Item "$Dir\python" -Recurse -Force -ErrorAction SilentlyContinue
-    Copy-Item "$unpacked\tools" "$Dir\python" -Recurse
-    Remove-Item $zip, $unpacked -Recurse -Force
-}
-if (-not (Test-Path "$Dir\mpv\mpv.exe")) {
-    $zip = "$env:TEMP\hallhub-mpv.zip"
-    Download 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip' $zip 'c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd'
-    Expand-Archive $zip "$Dir\mpv" -Force
-    Remove-Item $zip
-}
-
-Step 'Installing Python packages'
-$python = "$Dir\python\python.exe"
-Run $python -m pip install --disable-pip-version-check --no-warn-script-location -r "$Dir\requirements.txt"
-# openwakeword is only for a custom wake phrase model; its own list asks for packages that aren't needed
-Run $python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps openwakeword==0.6.0
-
-# ---------- speech ----------
-Step 'Downloading speech models'
-foreach ($model in 'vosk-model-small-en-in-0.4', 'vosk-model-small-hi-0.22') {
-    if (-not (Test-Path "$Dir\$model")) {
-        $zip = "$env:TEMP\$model.zip"
-        Download "https://alphacephei.com/vosk/models/$model.zip" $zip
-        $unpacked = "$env:TEMP\hallhub-model"
-        Remove-Item $unpacked -Recurse -Force -ErrorAction SilentlyContinue
-        Expand-Archive $zip $unpacked
-        Copy-Item "$unpacked\$model" "$Dir\$model" -Recurse
-        Remove-Item $zip, $unpacked -Recurse -Force
-    }
-}
-$voices = 'https://huggingface.co/rhasspy/piper-voices/resolve/main'
-$hindi = Setting 'HINDI_VOICE'
-$speaker = $hindi.Split('-')[1]
-foreach ($ending in '', '.json') {
-    if (-not (Test-Path "$Dir\en_US-lessac-medium.onnx$ending")) {
-        Download "$voices/en/en_US/lessac/medium/en_US-lessac-medium.onnx$ending" "$Dir\en_US-lessac-medium.onnx$ending"
-    }
-    if (-not (Test-Path "$Dir\$hindi$ending")) {
-        Download "$voices/hi/hi_IN/$speaker/medium/$hindi$ending" "$Dir\$hindi$ending"
-    }
-}
 
 # ---------- laptop settings ----------
 Step 'Camera and microphone'
@@ -297,6 +193,7 @@ Optional 'File sharing' {
     }
 }
 
+if ($Ssh) {
 Step 'Terminal from your Mac or phone (SSH)'
 Optional 'SSH' {
     if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
@@ -311,49 +208,51 @@ Optional 'SSH' {
         Restart-Service sshd
     }
 }
+}
 
 Step 'Firewall'
 Optional 'Firewall' {
     Remove-NetFirewallRule -Group 'Hall Hub' -ErrorAction SilentlyContinue
     foreach ($rule in @(8000, 'dashboard'), @(8081, 'camera'), @(445, 'file sharing'), @(22, 'terminal')) {
+        if ($rule[0] -eq 22 -and -not $Ssh) { continue }
         New-NetFirewallRule -DisplayName "Hall Hub $($rule[1])" -Group 'Hall Hub' -Direction Inbound -Action Allow `
             -Protocol TCP -LocalPort $rule[0] -RemoteAddress LocalSubnet -Profile Any | Out-Null
     }
 }
 
 # ---------- start with Windows ----------
-Step 'Starting by itself after sign-in'
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Startup'))\Hall Hub.lnk")
-$link.TargetPath = "$Dir\python\pythonw.exe"
-$link.Arguments = "`"$Dir\run.py`""
-$link.WorkingDirectory = $Dir
-$link.Save()
+Step 'Sign-in and name'
 Optional 'Showing the sign-in checkbox in netplwiz' {
     $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device'
     if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
     Set-ItemProperty $key DevicePasswordLessBuildVersion 0 -Type DWord
 }
 $name = $env:COMPUTERNAME
-if ($ComputerName -and $name -ne $ComputerName) {
+if ($name -ne 'hallhub') {
     Optional 'Naming the laptop' {
-        Rename-Computer -NewName $ComputerName -Force -WarningAction SilentlyContinue
-        $script:name = $ComputerName
+        Rename-Computer -NewName 'hallhub' -Force -WarningAction SilentlyContinue
+        $script:name = 'hallhub'
     }
 }
 $name = $name.ToLower()
 
 $summary = @"
-Wi-Fi hotspot:  $hotspotName    password: $hotspotPassword
-Dashboard:      http://${name}.local:8000    (or http://192.168.137.1:8000)
-Camera:         http://${name}.local:8081    user: hall    password: $cameraPassword
-Files:          smb://${name}.local    user: $shareUser    password: $sharePassword
+Wi-Fi hotspot:  $hotspotName
+     password:  $hotspotPassword
+
+Files:          smb://${name}.local
+         user:  $shareUser
+     password:  $sharePassword
+
+Live camera:    http://${name}.local:8081
+         user:  hall
+     password:  $cameraPassword
+
+Dashboard:      http://${name}.local:8000
 "@
-[IO.File]::WriteAllText("$Dir\data\passwords.txt", $summary)
-Write-Host "`nSetup finished. After the restart:`n" -ForegroundColor Green
-Write-Host $summary
-Write-Host "`nWrite these down. They are also saved in $Dir\data\passwords.txt"
-if ($Warnings.Count) {
-    Write-Host "`nThese parts need a look (see Troubleshooting in README.md):" -ForegroundColor Yellow
-    $Warnings | ForEach-Object { Write-Host "  - $_" -ForegroundColor Yellow }
-}
-Write-Host "`nNext: make Windows sign in by itself (README.md, step 4), then restart the laptop."
+if ($Warnings.Count) { $summary += "`r`n`r`nThese parts didn't work:`r`n" + (($Warnings | ForEach-Object { "- $_" }) -join "`r`n") }
+[IO.File]::WriteAllText("$Dir\data\summary.txt", ($summary -replace "`r?`n", "`r`n"))
+Remove-Item "$Dir\data\passwords.txt" -ErrorAction SilentlyContinue
+Write-Host 'Finished.'
+Stop-Transcript | Out-Null
+exit 0
