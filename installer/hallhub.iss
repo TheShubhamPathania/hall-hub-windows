@@ -43,7 +43,9 @@ Type: files; Name: "{userstartup}\Hall Hub.lnk"
 Type: files; Name: "{app}\setup.ps1"
 
 [Files]
-Source: "..\build\files\*"; DestDir: "{app}"; Excludes: "\config.py"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\build\files\*"; DestDir: "{app}"; Excludes: "\config.py,*.gguf"; Flags: recursesubdirs createallsubdirs ignoreversion
+; the AI model is already as small as it gets
+Source: "..\build\files\models\*.gguf"; DestDir: "{app}\models"; Flags: ignoreversion nocompression
 Source: "..\build\files\config.py"; DestDir: "{app}"; Flags: onlyifdoesntexist
 
 [Icons]

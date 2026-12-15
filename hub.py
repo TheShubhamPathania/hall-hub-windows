@@ -29,8 +29,11 @@ import sounddevice as sd
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from vosk import KaldiRecognizer, Model as VoskModel
 
+import ai
 import config
 import hindi
+import library
+import moods
 import settings as saved_settings   # puts the choices from the Settings screen over config.py
 import winsys
 
@@ -206,13 +209,6 @@ def now_playing():
     return (mpv_send("get_property", "media-title") or {}).get("data") or ""
 
 
-def split_song_name(stem):
-    """'03 - Tum Hi Ho - Arijit Singh' -> ('Tum Hi Ho', 'Arijit Singh')."""
-    stem = re.sub(r"^\s*\d{1,3}\s*[-._)]\s*", "", stem).replace("_", " ").strip()
-    title, _, artist = stem.partition(" - ")
-    return title.strip() or stem, artist.strip()
-
-
 def music_info():
     """What the now-playing card shows, or None when nothing is loaded."""
     if not music_alive():
@@ -227,7 +223,7 @@ def music_info():
     video = is_video(path)
     # a video's own title is often an advert from where it was downloaded; its file name is better
     meta = {} if video else {str(k).lower(): v for k, v in (prop("metadata") or {}).items()}
-    title, artist = split_song_name(Path(path).stem)
+    title, artist = library.split_name(Path(path).stem)
     pos, count = prop("playlist-pos"), prop("playlist-count") or 0
     upcoming = prop(f"playlist/{pos + 1}/filename") if isinstance(pos, int) and pos + 1 < count else None
     return {
@@ -239,7 +235,7 @@ def music_info():
         "paused": prop("pause") is True,
         "index": pos + 1 if isinstance(pos, int) else 0,
         "count": count,
-        "next": split_song_name(Path(upcoming).stem)[0] if upcoming else "",
+        "next": library.split_name(Path(upcoming).stem)[0] if upcoming else "",
         "path": path,
         "video": video,
         "key": media_key(path),
@@ -330,6 +326,8 @@ def music_control(action):
     if action == "what_is_playing":
         action = "what"
     if not music_alive():
+        if action == "next":         # "give me a new song" with nothing on
+            return play_by_use()
         return t("No music is playing.", "अभी कोई गाना नहीं चल रहा।")
     if action not in KEEPS_RESUME:   # these leave the music to resume after the reply
         music_gen += 1
@@ -340,6 +338,11 @@ def music_control(action):
         unpause()
         return t("Resumed.", "गाना फिर से चल रहा है।")
     if action == "next":
+        info = music_info() or {}
+        if info and info["position"] < (info["duration"] or 0) / 2:
+            library.note(info["path"], skips=1)
+        if info.get("index", 0) >= info.get("count", 0):     # the last one: going on would end the music
+            return play_by_use(video=info.get("video", False))
         mpv_send("playlist-next", "force")
         unpause()                    # mpv keeps the pause the hub set to listen
         return t("Skipped to the next song.", "अगला गाना चल रहा है।")
@@ -400,15 +403,6 @@ def song_count():
     return t(f"You have {count} songs.", f"आपके पास {count} गाने हैं।")
 
 
-def simplify(latin):
-    """Make Latin spellings comparable: 'Tum Hee Hoo' and 'tum hi ho' both become 'tum hi ho'."""
-    text = re.sub(r"\(.*?\)|\[.*?\]", " ", latin.lower().replace("_", " "))
-    text = re.sub(r"[^a-z0-9 ]+", " ", text)
-    for old, new in (("aa", "a"), ("ee", "i"), ("oo", "u"), ("ph", "f"), ("w", "v"), ("z", "j")):
-        text = text.replace(old, new)
-    return " ".join(text.split())
-
-
 def scan_files(folders, endings):
     found = {}                           # a dict keeps the order and drops repeats
     for folder in folders:
@@ -446,12 +440,12 @@ def fuzzy_overlap(query_tokens, tokens):
 def search_songs(query, songs, artist=False):
     if hindi.has_hindi(query):
         query = hindi.transliterate(query)
-    q = simplify(query)
+    q = library.simplify(query)
     q_tokens = q.split()
     scored = []
     for path in songs:
-        title = simplify(path.stem)
-        tokens = simplify(inside_library(path)).split()
+        title = library.simplify(path.stem)
+        tokens = library.simplify(inside_library(path)).split()
         overlap = fuzzy_overlap(q_tokens, tokens)
         if artist:
             score = overlap
@@ -472,7 +466,10 @@ def play_music(query="", mode="all", video=False):
                  "वीडियो फ़ोल्डर में कोई वीडियो नहीं है।" if video else "म्यूज़िक फ़ोल्डर में कोई गाना नहीं है।")
     if mode == "all" or not query.strip():
         found = songs or videos
-        play_files(found, shuffle=True)
+        use = library.load(library.PLAYS_FILE)
+        order = random.sample(found, len(found))
+        order.sort(key=lambda path: library.mostly_skipped(library.use_of(path, use)))     # those go last
+        play_files(order)
         if found is songs:
             return t(f"Shuffling all {len(found)} songs.", f"सारे {len(found)} गाने चल रहे हैं।")
         return t(f"Playing all {len(found)} videos.", f"सारे {len(found)} वीडियो चल रहे हैं।")
@@ -494,6 +491,100 @@ def play_music(query="", mode="all", video=False):
     play_files(matches[:1])
     return t(f"Playing {matches[0].stem.replace('_', ' ')}.",
              "वीडियो चल रहा है।" if is_video(matches[0]) else "गाना चल रहा है।")
+
+
+def play_by_use(kind="least", video=False):
+    """Songs heard least or most, skipped a lot, or newly copied here. It goes on down the list."""
+    found = scan_videos() if video else scan_music()
+    if not found:
+        return play_music(video=video)
+    current = (music_info() or {}).get("path")
+    random.shuffle(found)                # so equal ones come in a new order each time
+    found = library.by_use(found, kind)
+    if len(found) > 1:
+        found = [path for path in found if str(path) != current]
+    if not found:
+        if kind == "skipped":
+            return t("You haven't skipped any songs yet.", "अभी तक कोई गाना छोड़ा नहीं गया।")
+        return t("I don't know your favourites yet. I'm learning from what you play.",
+                 "अभी आपकी पसंद का पता नहीं। जो गाने चलते हैं, उनसे पता चलेगा।")
+    play_files(found if kind == "least" else found[:50])
+    title = library.split_name(found[0].stem)[0]
+    return t(f"Playing {title}.", "वीडियो चल रहा है।" if video else "गाना चल रहा है।")
+
+
+def play_found(kind, name, songs):
+    """Play what library.find() found."""
+    if not songs and kind != "mood":
+        return t(f"Your files don't say which songs are {name}.", "फ़ाइलों से यह पता नहीं चलता।")
+    if not songs:
+        return t(f"I don't know which ones are {name} yet. While one plays, say: mark this song as {name}.",
+                 "ऐसे गानों का अभी पता नहीं। गाना चलते समय अंग्रेज़ी में बोलिए: mark this song as " + name + "।")
+    play_files([song["path"] for song in songs], shuffle=len(songs) > 1)
+    if kind == "song":
+        return t(f"Playing {name}.", "गाना चल रहा है।")
+    what = ("video" if is_video(songs[0]["path"]) else "song") + ("s" if len(songs) > 1 else "")
+    words = f"{what} by {name}" if kind == "artist" else f"{name} {what}"
+    return t(f"Playing {len(songs)} {words}.", f"{len(songs)} {'वीडियो' if what.startswith('video') else 'गाने'} चल रहे हैं।")
+
+
+def mark_mood(mood):
+    info = music_info()
+    if not info:
+        return t("Play the song first, then say that again.", "पहले गाना चलाइए, फिर से बोलिए।")
+    library.mark(info["path"], mood)
+    return t(f"Okay, this one is {mood}.", "ठीक है, याद रहेगा।")
+
+
+def song_library(video=None):
+    """The sorted songs, the sorted videos (video=True), or only the songs (video=False)."""
+    files = scan_videos() if video else scan_music() if video is False else scan_music() + scan_videos()
+    return library.songs(files, (config.MUSIC_DIR, config.VIDEO_DIR))
+
+
+def listening_loop():
+    """Adds up how long each song is listened to. 30 seconds, or half of a short one, is a play."""
+    path, heard, counted = None, 0, False
+    while True:
+        time.sleep(5)
+        try:
+            info = music_info()
+            if not info or info["path"] != path:
+                path, heard, counted = info and info["path"], 0, False
+            if not info or info["paused"]:
+                continue
+            heard += 5
+            play = not counted and heard >= min(30, (info["duration"] or 60) / 2)
+            counted = counted or play
+            library.note(path, seconds=5, plays=int(play))
+        except Exception as error:       # this loop must keep running whatever happens
+            print("Counting failed:", repr(error), flush=True)
+
+
+def sorting_loop():
+    """Finds new songs and videos by itself, and listens to those that don't say what mood they are."""
+    before = {}
+    while True:
+        wait = 60
+        try:
+            songs = song_library()
+            # a file that changed since the last look may still be on its way from the Mac
+            settled = [s for s in songs if before.get(s["path"]) == s["stamp"]]
+            before = {s["path"]: s["stamp"] for s in songs}
+            song = library.next_unheard(settled) if moods.available() else None
+            if song:
+                began = time.time()
+                try:
+                    found = moods.moods(song["path"])
+                except Exception as error:   # a damaged file; it isn't tried again until it changes
+                    print("Couldn't listen to", song["path"].name, repr(error), flush=True)
+                    found = set()
+                library.keep_sound(song, found)
+                print(f"Sorted {song['path'].name}: {', '.join(sorted(found)) or 'no clear mood'} ({time.time() - began:.0f} s)", flush=True)
+                wait = 5
+        except Exception as error:       # this loop must keep running whatever happens
+            print("Sorting failed:", repr(error), flush=True)
+        time.sleep(wait)
 
 
 def parse_play(query):
@@ -1164,6 +1255,10 @@ COMMAND_GUIDE = [
      "en": ["play music", "play songs by Arijit Singh", "play Tum Hi Ho", "shuffle all songs",
             "play videos · play Tum Hi Ho video"],
      "hi": ["गाना चलाओ · वीडियो चलाओ", "अरिजीत सिंह के गाने चलाओ", "तुम ही हो का वीडियो चलाओ"]},
+    {"area": "Your kind of songs", "icon": "💜",
+     "en": ["play romantic songs · play party songs", "play my favourite songs", "play the song I heard less",
+            "play the songs I skip a lot · play new songs", "mark this song as romantic"],
+     "hi": ["रोमांटिक गाने चलाओ"]},
     {"area": "Control", "icon": "⏯️",
      "en": ["next · change the track", "previous song", "pause · resume · stop", "restart the song"],
      "hi": ["अगला गाना · गाना बदलो", "पिछला गाना", "रोको · फिर से चलाओ · बंद करो"]},
@@ -1245,6 +1340,9 @@ def run_tool(name, args):
     actions = {
         "play_music": lambda: play_music(a.get("query", ""), a.get("mode", "song"), a.get("video", False)),
         "music_control": lambda: music_control(a.get("action", "")),
+        "play_by_use": lambda: play_by_use(a.get("kind", "least")),
+        "play_found": lambda: play_found(a["kind"], a["name"], a["songs"]),
+        "mark_mood": lambda: mark_mood(a["mood"]),
         "seek_music": lambda: seek_music(a["seconds"]),
         "song_count": song_count,
         "change_volume": lambda: change_volume(a.get("direction", "up")),
@@ -1370,6 +1468,25 @@ def english_parse(text):
         return "timer_left", {}
 
     # playing music
+    match = re.fullmatch(r"(?:mark|set|save|remember) this(?: song| one)? (?:as|is) (?:a |an )?(\w+)(?: songs?)?"
+                         r"|this (?:song )?is (?:a |an )?(\w+)(?: song)?", s)
+    mood = library.mood_of([library.simplify(match.group(1) or match.group(2))]) if match else None
+    if mood:
+        return "mark_mood", {"mood": mood}
+    if has(r"\b(songs?|music|tracks?|something|play|one)\b") and not has(r"\blist\b|^remind me\b"):
+        if has(r"\b(heard|had|listened|played)\b.*\b(less|least|rarely)\b|\b(less|least|rarely|hardly|never)\b.*\b(heard?|played|listen(ed)?)\b"
+               r"|\b(haven't|have not|not) (heard|played|listened)\b"):
+            return "play_by_use", {"kind": "least"}
+        if has(r"\bfavou?rites?\b|\bmost (played|heard|listened)\b|\b(heard?|played?|listen(ed)?)( to)? (the )?most\b"):
+            return "play_by_use", {"kind": "most"}
+        if has(r"\bskip(ped)?\b.*\b(most(ly)?|a lot|often)\b|\b(most|mostly|often|always) skip(ped)?\b|\bsongs? i skip(ped)?\b"):
+            return "play_by_use", {"kind": "skipped"}
+        if has(r"\b(newest|latest|recent(ly)?)\b|\bnew(ly)? (songs|added)\b|\bjust added\b"):
+            return "play_by_use", {"kind": "new"}
+    if re.fullmatch(r"(play |give me |get me |put on )?(a |the |some |any )?(new|fresh|other|another|different) (song|track|one|music)", s):
+        return "music_control", {"action": "next"}
+    s = re.sub(r"^(?:give|get) me (?=.*\b(?:songs?|music|tracks?)\b)", "play ", s)
+    s = re.sub(r"^(?:put on|listen to|hear|let me (?:hear|listen to)) (?!.*\b(?:screen|display|sound|volume)\b)", "play ", s)
     if s == "play" or s.startswith("play "):
         rest = s[5:].strip()
         if has(r"\b(previous|last) (song|track|one|video)\b") or rest == "previous":
@@ -1439,6 +1556,9 @@ def english_parse(text):
         return "set_volume", {"percent": level * 10 if level <= 10 else level}   # "volume five" = 50%
     if has(r"\b(what'?s|what is) the volume\b|\bhow loud\b|\b(volume level|current volume)\b"):
         return "volume_level", {}
+    match = re.search(r"\b(?:volume|sound|music|song|it)(?: is|'s) (?:too|very|so|really) (low|quiet|soft|loud|high)\b", s)
+    if match:
+        return "change_volume", {"direction": "down" if match.group(1) in ("loud", "high") else "up"}
     if has(r"\b(volume|louder|quieter|softer|sound)\b") or has(r"\bturn (it )?(up|down)\b"):
         if has(r"\b(up|raise|increase|louder|higher|more)\b"):
             return "change_volume", {"direction": "up"}
@@ -1512,17 +1632,80 @@ def english_parse(text):
     return None
 
 
-def answer(heard):
-    """Try the Hindi commands, then the English ones."""
-    command = hindi.parse(heard.get("hi", "")) or english_parse(heard.get("en", ""))
-    if not command:
-        return t("Sorry, I don't know that one. Say Hey Magic, what can you do, to hear the commands.",
-                 "माफ़ कीजिए, यह मुझे नहीं आता। सुनने के लिए बोलिए: तुम क्या कर सकते हो।")
-    print("Command:", command, flush=True)
+HINDI_SENTENCE = re.compile(r"(^| )(करो|कर दो|दो|क्या|कैसे|कैसा|मुझे|चाहिए|बताओ|चलाओ|सुनाओ|लगाओ|हूं|रहा|रही)( |$)")
+
+
+def in_the_library(command, heard):
+    """An artist, song, mood or genre from the music folder, when music was asked for.
+    Both speech models' words are used, because one often hears a name the other gets wrong."""
+    if command and (command[0] != "play_music" or not command[1].get("query")):
+        return None
+    asked = command or library.asks_for_music(heard)
+    video = bool(command and command[1].get("video"))
+    found = library.find(heard, song_library(video), sure=not asked)
+    if not found and not video and asked:
+        found = library.find(heard, song_library(True))
+    return ("play_found", dict(zip(("kind", "name", "songs"), found))) if found else None
+
+
+def nothing_to_play(command):
+    """True for "play <something>" when no song or video has that name."""
+    name, args = command
+    if name != "play_music" or args.get("mode") == "all":
+        return False
+    files = scan_videos() + ([] if args.get("video") else scan_music())
+    return not search_songs(args["query"], files, artist=args.get("mode") == "artist")
+
+
+def ask_ai(heard):
+    """The language model's idea of what was meant, or None. It knows English best, so words
+    that are clearly Hindi aren't sent: the English speech model only hears nonsense in them."""
+    text = heard.get("en", "")
+    if not config.AI_COMMANDS or not text or HINDI_SENTENCE.search(hindi.normalise(heard.get("hi", ""))):
+        return None
+    set_state(status="Thinking…")
+    began = time.time()
     try:
+        choice = ai.ask(text)
+    except (OSError, ValueError, KeyError) as error:
+        print("The AI didn't answer:", repr(error), flush=True)
+        return None
+    print(f"AI: {choice} ({time.time() - began:.1f} s)", flush=True)
+    return ai.to_command(choice, text, parse_duration)
+
+
+def warm_up_ai():
+    """The first question takes longest, as the model reads its instructions. Ask it one now."""
+    for _ in range(60):
+        try:
+            ai.ask("hello", timeout=300)
+            print("The AI is ready", flush=True)
+            return
+        except (OSError, ValueError, KeyError):
+            time.sleep(5)                # still loading
+    print("The AI didn't start, see ai.log", flush=True)
+
+
+def understand(heard):
+    """Hindi commands, then English ones, then names from the music folder, then the language model."""
+    command = hindi.parse(heard.get("hi", "")) or english_parse(heard.get("en", ""))
+    command = in_the_library(command, heard) or command
+    if not command or nothing_to_play(command):
+        command = ask_ai(heard) or command
+    return command
+
+
+def answer(heard):
+    try:
+        command = understand(heard)
+        if not command:
+            return t("Sorry, I don't know that one. Say Hey Magic, what can you do, to hear the commands.",
+                     "माफ़ कीजिए, यह मुझे नहीं आता। सुनने के लिए बोलिए: तुम क्या कर सकते हो।")
+        shown = {k: len(v) if k == "songs" else v for k, v in command[1].items()}
+        print("Command:", command[0], shown, flush=True)
         return run_tool(*command)
     except Exception as error:           # a failed command must not stop the hub listening
-        print("Command failed:", command, repr(error), flush=True)
+        print("Command failed:", heard, repr(error), flush=True)
         return t("Sorry, something went wrong with that.", "माफ़ कीजिए, कुछ गड़बड़ हो गई।")
 
 
@@ -1873,6 +2056,24 @@ def api_cities():
         "label": ", ".join(dict.fromkeys(filter(None, (c["name"], c.get("admin1"), c.get("country")))))} for c in english])
 
 
+@app.route("/songs")
+def songs_page():
+    return send_from_directory(BASE / "static", "songs.html")
+
+
+@app.route("/api/songs")
+def api_songs():
+    """Every song and video with what it was sorted by, for the page that shows the groups."""
+    use = library.load(library.PLAYS_FILE)
+    rows = []
+    for song in song_library():
+        used = library.use_of(song["path"], use)
+        rows.append({"title": song["title"], "artists": sorted(set(song["artists"])), "moods": sorted(library.song_moods(song)),
+                     "genre": song["genre"], "year": song["year"], "added": song["added"], "video": is_video(song["path"]),
+                     "minutes": round(used["seconds"] / 60, 1), "plays": used["plays"], "skips": used["skips"]})
+    return jsonify(songs=rows, listening=moods.available() and bool(library.next_unheard(song_library())))
+
+
 @app.route("/photos/<path:name>")
 def photo(name):
     return send_from_directory(gallery_settings()["folder"], name)
@@ -1921,6 +2122,10 @@ def main():
     if config.SCREEN_OFF_MINUTES:
         threading.Thread(target=screen_loop, daemon=True).start()
     threading.Thread(target=alarm_loop, daemon=True).start()
+    threading.Thread(target=listening_loop, daemon=True).start()
+    threading.Thread(target=sorting_loop, daemon=True).start()
+    if config.AI_COMMANDS and ai.server_command():
+        threading.Thread(target=warm_up_ai, daemon=True).start()
     mpv_send("quit")                     # a player left over from a hub that crashed
     try:
         winsys.set_volume(100, microphone=True)

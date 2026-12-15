@@ -26,7 +26,7 @@ function Download($url, $file, $sha256 = '') {
 }
 
 Step 'Hall Hub'
-foreach ($file in 'hub.py', 'hindi.py', 'winsys.py', 'settings.py', 'video.py', 'camera.py', 'run.py', 'config.py', 'hotspot.ps1', 'restart.bat', 'stop.bat', 'README.md', 'static\index.html', 'static\settings.html') {
+foreach ($file in 'hub.py', 'hindi.py', 'library.py', 'ai.py', 'moods.py', 'winsys.py', 'settings.py', 'video.py', 'camera.py', 'run.py', 'config.py', 'hotspot.ps1', 'restart.bat', 'stop.bat', 'README.md', 'static\index.html', 'static\settings.html', 'static\songs.html') {
     Copy-Item "$Root\$file" "$Dir\$file" -Force
 }
 Copy-Item "$PSScriptRoot\configure.ps1", "$PSScriptRoot\share.ps1", "$PSScriptRoot\remove.ps1", "$PSScriptRoot\hallhub.ico" $Dir -Force
@@ -58,6 +58,35 @@ $python = "$Dir\python\python.exe"
 Run $python -m pip install --disable-pip-version-check --no-warn-script-location -r "$Root\requirements.txt"
 # openwakeword is only for a custom wake phrase model; its own list asks for packages that aren't needed
 Run $python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps openwakeword==0.6.0
+
+# ---------- the AI model for commands in your own words ----------
+Step 'Downloading the AI model'
+if (-not (Test-Path "$Dir\llama\llama-server.exe")) {
+    $zip = "$env:TEMP\hallhub-llama.zip"
+    Download 'https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-win-cpu-x64.zip' $zip '8faafd3b3c02daf102bfcfba21714a6299b1d71511fea34f28cf6c262e90dead'
+    Expand-Archive $zip "$Dir\llama" -Force
+    Remove-Item $zip
+    # only the server is used; its DLLs include one for each kind of processor
+    Get-ChildItem "$Dir\llama\*.exe" -Exclude 'llama-server.exe' | Remove-Item
+}
+$model = "$Dir\models\qwen3-1.7b-q4_k_m.gguf"
+if (-not (Test-Path $model)) {
+    New-Item -ItemType Directory -Force "$Dir\models" | Out-Null
+    Download 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf' $model 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
+}
+
+# ---------- models that hear a song's mood (CC BY-NC-SA 4.0: for use at home, not for selling) ----------
+New-Item -ItemType Directory -Force "$Dir\models\mood" | Out-Null
+$wanted = @{
+    'feature-extractors/discogs-effnet/discogs-effnet-bsdynamic-1' = 'a280825b334797cf677939db8cd5762c0392aedd0ca6415dbc1cd083f045e43c'
+    'classification-heads/mtg_jamendo_moodtheme/mtg_jamendo_moodtheme-discogs-effnet-1' = '7d6270acaa5f4bba4b115a0d6849aca05ed6bd153dcb6d9da4f6ab9f99ef10ff'
+    'classification-heads/mood_party/mood_party-discogs-effnet-1' = 'c50ac2106ec2f209dd04ad48756582df0e3f3512235310d1a4a3fcc453745f04'
+    'classification-heads/mood_relaxed/mood_relaxed-discogs-effnet-1' = '8ba6515a1e5943a72b3b475e3a25fc7a2ff04142c3eaa6aa0716fca371efdfff'
+}
+foreach ($name in $wanted.Keys) {
+    $file = "$Dir\models\mood\$(Split-Path $name -Leaf).onnx"
+    if (-not (Test-Path $file)) { Download "https://essentia.upf.edu/models/$name.onnx" $file $wanted[$name] }
+}
 
 # ---------- speech ----------
 Step 'Downloading speech models'

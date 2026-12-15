@@ -3,7 +3,7 @@
 Turn an old Windows laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
 - **Voice assistant**: say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
-- **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. The song's picture or the video itself shows on the dashboard.
+- **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. It sorts them by itself by singer, mood, genre, years, listening time and skips. The song's picture or the video itself shows on the dashboard.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
 - **Dashboard**: a photo gallery of stacked cards from any folder you pick, with clock, weather and a to-do list that the assistant manages.
@@ -16,7 +16,7 @@ This is the Windows version of [hall-hub](https://github.com/ShubhamPathania644/
 
 - A laptop with **Windows 10, 64-bit, version 1809 or newer**, with a webcam, mic, Wi‑Fi and Bluetooth. Built for an Intel Pentium with 8 GB RAM.
 - To check: press **Windows + R**, type `winver`, press Enter.
-- About 3 GB of free disk space. Internet isn't needed, not even for setup.
+- About 5 GB of free disk space. Internet isn't needed, not even for setup.
 - An **administrator** account on the laptop.
 - A Bluetooth soundbar (optional). Without one, the laptop speakers are used.
 
@@ -55,6 +55,8 @@ If the soundbar drops, the hub reconnects to it every minute.
 Copy songs into the laptop's **Music** folder, videos into **Videos** and photos into **Pictures**. From a Mac: join the **HallHub** Wi‑Fi, then in Finder **Go → Connect to Server** (⌘K) → `smb://hallhub.local`. Sign in as `hallfiles` with the file sharing password.
 
 Songs are found by their file names, so names like `Tum Hi Ho - Arijit Singh.mp3` work best. Folders inside are fine, and new files are found straight away. The same goes for videos.
+
+The hub sorts new files by itself within a few minutes, see [Songs sort themselves](#songs-sort-themselves).
 
 To keep them somewhere else, such as a USB disk, open **Hall Hub Settings**, click **Browse…** next to **Music folder** or **Videos folder**, pick the folder and click **Save**. Windows then asks for permission to share it with your phone and Mac: click **Yes**.
 
@@ -143,6 +145,31 @@ Good to know:
 - The Wi‑Fi password is spoken letter by letter and shown on the screen, for guests.
 
 With no internet, the weather answer is the last forecast the hub got, and it says which day that was from.
+
+### In your own words (optional, English)
+
+Turn on **Understand my own words (AI)** in **Hall Hub Settings**. When you say something that isn't on the list, such as "I'm bored of this song" or "my ears are hurting", a small AI model on the laptop works out which command you meant.
+
+- It needs no internet. It uses about 1.5 GB of memory.
+- Commands on the list are as quick as before. The others can take several seconds on an old laptop. The log shows how long (`AI:`).
+- It only picks from a fixed list of safe commands. It can't clear your list, cancel alarms or say the Wi‑Fi password, and it doesn't answer general questions.
+
+### Songs sort themselves
+
+Copy songs and videos from your Mac into the folders as usual. Within a few minutes the hub sorts them, without moving or changing any file. Open **♪ Songs** on the dashboard (http://hallhub.local:8000/songs) to see the groups.
+
+| Sorted by | Say | Where it comes from |
+|---|---|---|
+| Singer | play Karan Aujla songs | The song's tags, or a file name like `Softly - Karan Aujla.mp3`, or the folder |
+| Mood | play romantic songs · sad · party · devotional · relaxing · workout | What you said, else tags and folder names, else words in the title, else the sound of the song |
+| Genre, years | play Punjabi songs · play old songs | Tags and folder names |
+| Listening time | play my favourite songs · play the song I heard less | What was really played, less for songs you skip |
+| Skipped | play the songs I skip a lot | Going to the next song in the first half counts as a skip. "Play music" keeps songs you mostly skip for last |
+| Newest | play new songs | When it was copied to the laptop |
+
+- The mood from the sound is a guess. Party and slow songs are told apart well; romantic and sad ones often sound alike, so some are in both. To correct one, say **"mark this song as sad"** while it plays, or put songs in a folder named `Romantic`, `Sad` or `Party`.
+- It listens to each new song once, one at a time. A big collection takes a few hours the first time.
+- The mood models are from the [Music Technology Group, UPF](https://essentia.upf.edu/models.html), under CC BY-NC-SA 4.0: fine at home, not for something you sell. The language model is Qwen3 1.7B (Apache 2.0).
 
 ### Gallery
 

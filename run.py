@@ -17,6 +17,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import ai
 import config
 import settings
 import winsys
@@ -168,6 +169,7 @@ def main():
     winsys.keep_awake()
     log("Starting")
     for args in (("hub", lambda: [str(PYTHON), "hub.py"]), ("camera", lambda: [str(PYTHON), "camera.py"]),
+                 ("ai", lambda: ai.server_command() if config.AI_COMMANDS else None, 30),
                  ("hotspot", hotspot_command, 30)):
         threading.Thread(target=keep_running, args=args, daemon=True).start()
     if config.DASHBOARD_ON_SCREEN or "--open" in asked:

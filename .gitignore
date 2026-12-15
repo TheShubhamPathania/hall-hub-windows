@@ -11,6 +11,8 @@ voices/
 vosk-model-*/
 python/
 mpv/
+llama/
+*.gguf
 recordings/
 config-new.py
 build/

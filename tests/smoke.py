@@ -20,6 +20,7 @@ import cv2                           # noqa: E402
 import numpy as np                   # noqa: E402
 from vosk import KaldiRecognizer, Model   # noqa: E402
 
+import ai                            # noqa: E402
 import camera                        # noqa: E402
 import config                        # noqa: E402
 import hindi                         # noqa: E402
@@ -67,6 +68,52 @@ def test_speech():
         samples = speech("hey magic", config.VOICE).reshape(-1, 1)
         return any(wake.heard(samples[i:i + hub.BLOCK]) for i in range(0, len(samples), hub.BLOCK))
     assert any(wakes() for _ in range(3)), "wake phrase missed"
+
+
+def test_own_words():
+    """The AI model's server, with the instructions ai.py gives it."""
+    server = subprocess.Popen(ai.server_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    config.AI_COMMANDS = True
+    try:
+        hub.warm_up_ai()
+        right = 0
+        for said, want in (("i am bored of this song", "next"), ("it is too loud", "down"), ("what is the capital of france", None),
+                           ("we need to buy tomatoes", "tomatoes"), ("give me something i rarely listen to", "least")):
+            began = time.time()
+            command = hub.understand({"en": said, "hi": ""})
+            print(f"{said} -> {command} ({time.time() - began:.1f} s)")
+            right += want in command[1].values() if command and want else command is None and want is None
+        assert right >= 4, f"only {right} of 5 understood"
+    finally:
+        config.AI_COMMANDS = False
+        server.kill()
+
+
+def test_sorting():
+    """Artist names as both speech models hear them, what is listened to, and the mood models."""
+    folder = HOME / "data" / "test-songs"
+    (folder / "Romantic").mkdir(parents=True, exist_ok=True)
+    noise = (np.random.default_rng(1).standard_normal(16000 * 20) * 3000).astype("int16")
+    for name in ("Softly - Karan Aujla.wav", "Lover - Diljit Dosanjh.wav", "Romantic/Raabta - Arijit Singh.wav"):
+        with wave.open(str(folder / name), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(noise.tobytes())
+    songs = hub.library.songs(sorted(folder.rglob("*.wav")), [folder])
+    for heard, want in (({"en": "claire curran or glass songs", "hi": "लिए कारण औजला सॉन्ग"}, ("artist", "Karan Aujla", 1)),
+                        ({"en": "play romantic songs", "hi": ""}, ("mood", "romantic", 1)),
+                        ({"en": "play softly", "hi": ""}, ("song", "Softly", 1))):
+        kind, name, found = hub.library.find(heard, songs)
+        assert (kind, name, len(found)) == want, (kind, name, len(found))
+    lover, softly = songs[0]["path"], songs[-1]["path"]
+    hub.library.note(lover, seconds=300, plays=2)
+    hub.library.note(softly, skips=3)
+    paths = [s["path"] for s in songs]
+    assert hub.library.by_use(paths, "most") == [lover] and hub.library.by_use(paths, "skipped") == [softly]
+    assert hub.library.by_use(paths, "least")[-1] == softly
+    assert hub.moods.available(), "the mood models are missing"
+    print("Mood of noise:", hub.moods.moods(softly))
 
 
 def test_every_listed_command():
@@ -299,6 +346,7 @@ def test_whole_thing():
     listed = json.loads(get(dash + "/api/photos")[1])["photos"]
     assert "Goa trip/समुद्र 1.jpg" in listed, listed
     assert get(dash + "/photos/" + urllib.request.quote("Goa trip/समुद्र 1.jpg"))[0] == 200
+    assert get(dash + "/songs")[0] == 200 and "songs" in json.loads(get(dash + "/api/songs")[1])
     assert get(dash + "/api/gallery", {"folder": r"\\somewhere\share"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": r"C:\Windows"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": str(photos)})[0] == 200

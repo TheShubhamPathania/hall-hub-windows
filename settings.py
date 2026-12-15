@@ -68,7 +68,7 @@ CHECKS = {
     "REPLY_LANGUAGE": choice("hindi", "english"),
     "HINDI_VOICE": choice("hi_IN-priyamvada-medium.onnx", "hi_IN-rohan-medium.onnx"),
     "WAKE_CONFIDENCE": number(0.3, 0.95),
-    "SOUNDBAR_NAME": text(80),
+    "SOUNDBAR_NAME": text(80), "AI_COMMANDS": yes_no,
     "SCREEN_OFF_MINUTES": number(0, 600, int), "SCREEN_ON_WHILE_MUSIC": yes_no,
     "DASHBOARD_ON_SCREEN": yes_no, "DASHBOARD_ON_NETWORK": yes_no,
     "HOTSPOT_NAME": wifi_name,
@@ -93,6 +93,8 @@ def saved():
 def apply():
     if not hasattr(config, "VIDEO_DIR"):     # a config.py from before there were videos
         config.VIDEO_DIR = winsys.user_folder("Videos")
+    if not hasattr(config, "AI_COMMANDS"):   # or before the AI model
+        config.AI_COMMANDS = False
     for name, value in saved().items():
         setattr(config, name, value)
 

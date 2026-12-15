@@ -44,6 +44,10 @@ REPLY_LANGUAGE = "hindi"
 # Hindi voices: "hi_IN-priyamvada-medium.onnx" or "hi_IN-rohan-medium.onnx" (male)
 HINDI_VOICE = "hi_IN-priyamvada-medium.onnx"
 
+# Understand commands said in your own words, with a small AI model on the laptop (no internet).
+# It uses about 1.5 GB of memory and is asked only when the fixed commands don't match.
+AI_COMMANDS = False
+
 # Hotspot: the laptop makes its own Wi-Fi, so your phone and Mac can reach it with no
 # home internet. The password is in data/hotspot-password.txt. "" = no hotspot
 HOTSPOT_NAME = "HallHub"
