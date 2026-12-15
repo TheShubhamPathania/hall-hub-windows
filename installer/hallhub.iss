@@ -27,6 +27,7 @@ Compression=lzma2/normal
 SolidCompression=no
 CloseApplications=no
 SetupLogging=yes
+AlwaysRestart=yes
 UsedUserAreasWarning=no
 
 [Messages]
@@ -163,11 +164,6 @@ begin
     SuppressibleMsgBox('Hall Hub was copied, but setting up Windows failed. Run this installer again. If it keeps failing, the details are in ' +
       ExpandConstant('{app}\data\setup.log'), mbError, MB_OK, IDOK);
   end;
-end;
-
-function NeedRestart: Boolean;
-begin
-  Result := Configured;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
