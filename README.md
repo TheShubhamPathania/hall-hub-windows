@@ -8,7 +8,7 @@ Turn an old Windows laptop into a hub that sits in the hall and runs by itself. 
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
 - **Dashboard**: a photo gallery of stacked cards from any folder you pick, with clock, weather and a to-do list that the assistant manages.
 
-This is the Windows version of [hall-hub](https://github.com/ShubhamPathania644/hall-hub), which runs on Debian. Nothing is wiped: Windows stays as it is.
+This is the Windows version of [hall-hub](https://github.com/TheShubhamPathania/hall-hub), which runs on Debian. Nothing is wiped: Windows stays as it is.
 
 ---
 
@@ -28,7 +28,7 @@ Only weather updates need internet. The last forecast stays on screen, marked wi
 
 ### 1. Install
 
-1. Download **[HallHubSetup.exe](https://github.com/ShubhamPathania644/hall-hub-windows/releases/latest/download/HallHubSetup.exe)** and double-click it. You can also download it on another computer and bring it on a USB stick.
+1. Download **[HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe)** and double-click it. You can also download it on another computer and bring it on a USB stick.
 2. Windows may say **"Windows protected your PC"**, because the installer isn't signed with a paid certificate. Click **More info → Run anyway**, then **Yes**.
 3. Click **Next** and **Install**. It takes about 5 to 10 minutes.
 4. It shows your **Wi‑Fi, camera and file sharing passwords**. Take a photo of them. You can see them again in **Hall Hub Settings**.
