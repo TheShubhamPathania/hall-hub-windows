@@ -6,8 +6,10 @@ import hmac
 import logging
 import threading
 import time
+from fractions import Fraction
 from pathlib import Path
 
+import av
 import cv2
 from flask import Flask, Response, request
 
@@ -43,19 +45,33 @@ class Motion:
         return cv2.countNonZero(cv2.threshold(changed, 25, 255, cv2.THRESH_BINARY)[1]) >= config.MOTION_PIXELS
 
 
-def open_clip(size):
-    """A new .mp4: H.264 from Windows' own encoder (plays on iPhone and Mac), else MPEG-4."""
-    day = CLIPS / time.strftime("%Y-%m-%d")
-    day.mkdir(parents=True, exist_ok=True)
-    path = str(day / time.strftime("%H-%M-%S.mp4"))
-    for backend, codec in ((cv2.CAP_MSMF, "H264"), (cv2.CAP_FFMPEG, "mp4v")):
-        writer = cv2.VideoWriter(path, backend, cv2.VideoWriter_fourcc(*codec), FPS, size)
-        if writer.isOpened():
-            print("Recording", path, codec, flush=True)
-            return writer
-        writer.release()
-    print("Couldn't start a recording", path, flush=True)
-    return None
+class Clip:
+    """One .mp4 in H.264, which iPhones and Macs play. It's written so that it still plays if
+    the power goes off halfway."""
+
+    def __init__(self, size, start):
+        day = CLIPS / time.strftime("%Y-%m-%d")
+        day.mkdir(parents=True, exist_ok=True)
+        self.path = day / time.strftime("%H-%M-%S.mp4")
+        self.start, self.last = start, -1
+        self.file = av.open(str(self.path), "w", options={"movflags": "hybrid_fragmented"})
+        self.video = self.file.add_stream("libx264", rate=FPS, options={"preset": "veryfast", "crf": "26"})
+        self.video.width, self.video.height = size
+        self.video.pix_fmt = "yuv420p"
+        self.video.codec_context.time_base = Fraction(1, 1000)
+        self.video.codec_context.gop_size = 5 * FPS
+        print("Recording", self.path, flush=True)
+
+    def write(self, image, when):
+        frame = av.VideoFrame.from_ndarray(image, format="bgr24")
+        self.last = max(self.last + 1, round((when - self.start) * 1000))     # milliseconds
+        frame.pts, frame.time_base = self.last, Fraction(1, 1000)
+        self.file.mux(self.video.encode(frame))
+
+    def close(self):
+        self.file.mux(self.video.encode(None))
+        self.file.close()
+        print("Recording finished", flush=True)
 
 
 class Recorder:
@@ -71,20 +87,20 @@ class Recorder:
         if self.clip and (now - self.last_motion > QUIET_SECONDS or now - self.started > MAX_CLIP_SECONDS):
             self.close()
         if moving and not self.clip:
-            self.clip, self.started = open_clip((frame.shape[1], frame.shape[0])), now
-            while self.clip and self.before:
-                self.clip.write(self.before.popleft())
+            self.started = now
+            self.clip = Clip((frame.shape[1], frame.shape[0]), self.before[0][1] if self.before else now)
+            while self.before:
+                self.clip.write(*self.before.popleft())
         if self.clip:
-            self.clip.write(frame)
+            self.clip.write(frame, now)
         else:
-            self.before.append(frame)
+            self.before.append((frame, now))
 
     def close(self):
-        if self.clip:
-            self.clip.release()
-            print("Recording finished", flush=True)
-        self.clip = None
+        clip, self.clip = self.clip, None
         self.before.clear()
+        if clip:
+            clip.close()
 
 
 def open_camera():

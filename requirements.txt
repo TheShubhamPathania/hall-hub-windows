@@ -7,6 +7,7 @@ onnxruntime==1.32.0
 mutagen
 pycaw==20260927
 comtypes==1.5.0
+av==19.1.0
 opencv-python-headless==5.1.0.95
 tqdm
 scipy

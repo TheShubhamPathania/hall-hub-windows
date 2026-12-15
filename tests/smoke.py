@@ -32,7 +32,8 @@ def speech(text, voice):
     with wave.open(str(out)) as w:
         rate, data = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), dtype="int16")
     data = np.interp(np.arange(0, len(data), rate / 16000), np.arange(len(data)), data).astype("int16")
-    return np.concatenate([data, np.zeros(16000, "int16")])
+    quiet = np.zeros(16000, "int16")
+    return np.concatenate([quiet, data, quiet])
 
 
 def recognise(model, samples):
@@ -125,7 +126,9 @@ def test_camera():
     codec = int(video.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little")
     print("Clip:", clip, clip.stat().st_size, "bytes,", frames, "frames,", codec)
     assert frames > 40
-    assert codec.lower() in (b"h264", b"avc1"), "Windows' own H.264 encoder wasn't used"
+    assert codec.lower() in (b"h264", b"avc1"), codec
+    seconds = frames / video.get(cv2.CAP_PROP_FPS)
+    assert abs(seconds - 56 / camera.FPS) < 0.5, f"plays at the wrong speed: {seconds} s"
 
 
 def test_windows_calls():
