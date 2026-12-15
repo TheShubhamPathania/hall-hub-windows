@@ -1,0 +1,199 @@
+"""Checks an installed Hall Hub on real Windows. GitHub runs this after setup.ps1 (see
+.github/workflows/windows.yml); those machines have no webcam, microphone, speaker or Wi-Fi."""
+import base64
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+
+HOME = Path(r"C:\hall-hub")
+sys.path.insert(0, str(HOME))
+sys.stdout.reconfigure(encoding="utf-8")
+
+import cv2                           # noqa: E402
+import numpy as np                   # noqa: E402
+from vosk import KaldiRecognizer, Model   # noqa: E402
+
+import camera                        # noqa: E402
+import config                        # noqa: E402
+import hindi                         # noqa: E402
+import hub                           # noqa: E402
+import winsys                        # noqa: E402
+
+
+def speech(text, voice):
+    """Text -> spoken by Piper -> 16 kHz samples, like the microphone gives."""
+    out = HOME / "data" / "test.wav"
+    assert winsys.speak_to_wav(text, HOME / voice, out), "Piper made no sound file"
+    with wave.open(str(out)) as w:
+        rate, data = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), dtype="int16")
+    data = np.interp(np.arange(0, len(data), rate / 16000), np.arange(len(data)), data).astype("int16")
+    return np.concatenate([data, np.zeros(16000, "int16")])
+
+
+def recognise(model, samples):
+    rec = KaldiRecognizer(model, 16000)
+    rec.AcceptWaveform(samples.tobytes())
+    return json.loads(rec.FinalResult())["text"]
+
+
+def test_speech():
+    english, hindi_model = Model(str(HOME / config.VOSK_MODEL)), Model(str(HOME / config.VOSK_HINDI_MODEL))
+    said = recognise(english, speech("what time is it", config.VOICE))
+    print("English heard:", said)
+    assert hub.english_parse(said) == ("time", {}), said
+    said = recognise(hindi_model, speech("अगला गाना", config.HINDI_VOICE))
+    print("Hindi heard:", said)
+    assert hindi.parse(said), said
+    wake = hub.WakeListener(english)
+    samples = speech("hey magic", config.VOICE).reshape(-1, 1)
+    assert any(wake.heard(samples[i:i + hub.BLOCK]) for i in range(0, len(samples), hub.BLOCK)), "wake phrase missed"
+
+
+def test_every_listed_command():
+    for area in hub.COMMAND_GUIDE:
+        for lang, parse in (("en", hub.english_parse), ("hi", hindi.parse)):
+            for line in area[lang]:
+                for example in line.split(" · "):
+                    assert parse(example), f"not understood: {example}"
+
+
+def test_music():
+    music = Path(config.MUSIC_DIR)
+    for name in ("Tum Hi Ho - Arijit Singh.wav", "तेरा गाना - कोई.wav"):
+        with wave.open(str(music / name), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(bytes(16000 * 60))
+    start = subprocess.Popen
+
+    def silent(args, **kw):              # no speaker here
+        return start([args[0], "--ao=null", *args[1:]], **kw)
+    hub.subprocess.Popen = silent
+    try:
+        hub.play_files(sorted(hub.scan_music()))
+        deadline = time.time() + 20
+        while not hub.music_is_playing():
+            assert time.time() < deadline, "mpv didn't start or answer"
+            time.sleep(0.2)
+        assert hub.music_info()["title"] == "Tum Hi Ho", hub.music_info()
+        hub.music_control("next")
+        time.sleep(1)
+        assert hub.music_info()["title"] == "तेरा गाना", hub.music_info()
+        hub.music_control("pause")
+        assert not hub.music_is_playing()
+        began = time.time()
+        assert all(hub.mpv_send("get_property", "pause") for _ in range(50)), "a reply went missing"
+        print("50 player requests:", round(time.time() - began, 2), "s")
+        assert hub.search_songs("tum hee ho", hub.scan_music())
+        hub.stop_music()
+        assert hub.mpv_send("get_property", "pause") is None
+    finally:
+        hub.subprocess.Popen = start
+
+
+def test_camera():
+    recorder = camera.Recorder()
+    still = np.full((720, 1280, 3), 90, "uint8")
+    now = 0.0
+    for i in range(60):
+        frame = still.copy()
+        if 20 <= i < 40:
+            frame[200:500, i * 20:i * 20 + 200] = 250
+        moving = recorder.motion.seen(frame)
+        assert not (i < 20 and moving), "motion in a still picture"
+        recorder.add(frame, moving, now)
+        now += 1 / camera.FPS
+    assert recorder.clip, "motion didn't start a recording"
+    recorder.close()
+    clip = max(camera.CLIPS.glob("*/*.mp4"), key=lambda p: p.stat().st_mtime)
+    video = cv2.VideoCapture(str(clip))
+    frames = 0
+    while video.read()[0]:
+        frames += 1
+    codec = int(video.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little")
+    print("Clip:", clip, clip.stat().st_size, "bytes,", frames, "frames,", codec)
+    assert frames > 40
+
+
+def test_windows_calls():
+    print("Battery:", winsys.battery(), hub.battery_text())
+    print("Modern standby:", winsys.modern_standby())
+    for part in (winsys.get_volume, lambda: winsys.soundbar_endpoints("x"),
+                 lambda: winsys.soundbar_switch("no such soundbar", True)):
+        try:
+            print("Sound:", part())
+        except Exception as error:       # no sound card here
+            print("Sound:", repr(error))
+    winsys.screen_power(False)
+    winsys.screen_power(True)
+
+
+def get(url, data=None, headers=None):
+    body = json.dumps(data).encode() if data is not None else None
+    request = urllib.request.Request(url, body, {"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except OSError:
+        return 0, b""
+
+
+def wait_for(url, want):
+    deadline = time.time() + 90
+    while get(url)[0] != want:
+        assert time.time() < deadline, f"{url}: wanted {want}, got {get(url)}"
+        time.sleep(1)
+
+
+def run(*args):
+    return subprocess.Popen([str(HOME / "python" / "pythonw.exe"), str(HOME / "run.py"), *args], cwd=HOME)
+
+
+def test_whole_thing():
+    dash, cam = "http://127.0.0.1:8000", "http://127.0.0.1:8081/"
+    photos = Path(config.GALLERY_DIR, "Goa trip")
+    photos.mkdir(parents=True, exist_ok=True)
+    cv2.imencode(".jpg", np.zeros((10, 10, 3), "uint8"))[1].tofile(str(photos / "समुद्र 1.jpg"))
+    run()
+    wait_for(dash + "/api/state", 200)
+    wait_for(cam, 401)
+    password = (HOME / "data" / "camera-password.txt").read_text().strip()
+    login = {"Authorization": "Basic " + base64.b64encode(f"hall:{password}".encode()).decode()}
+    assert get(cam, headers=login)[0] == 200
+    assert run().wait(20) == 0, "a second start should do nothing"
+    listed = json.loads(get(dash + "/api/photos")[1])["photos"]
+    assert "Goa trip/समुद्र 1.jpg" in listed, listed
+    assert get(dash + "/photos/" + urllib.request.quote("Goa trip/समुद्र 1.jpg"))[0] == 200
+    assert get(dash + "/api/gallery", {"folder": r"\\somewhere\share"})[0] == 400
+    assert get(dash + "/api/gallery", {"folder": r"C:\Windows"})[0] == 400
+    assert get(dash + "/api/gallery", {"folder": str(photos)})[0] == 200
+    time.sleep(15)                       # long enough for a crash loop to show
+    assert "ended with code" not in (HOME / "data" / "run.log").read_text(encoding="utf-8"), "something crashed"
+    subprocess.run(["cmd", "/c", str(HOME / "restart.bat")], check=True, stdin=subprocess.DEVNULL)
+    time.sleep(8)
+    wait_for(dash + "/api/state", 200)
+    assert run("--stop").wait(30) == 0
+    time.sleep(3)
+    assert get(dash)[0] == 0 and get(cam)[0] == 0, "still running after stop"
+
+
+failed = 0
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        print("-----", name, flush=True)
+        try:
+            test()
+            print("ok", flush=True)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            failed += 1
+sys.exit(1 if failed else 0)

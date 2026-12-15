@@ -1,0 +1,48 @@
+# Runs the real installer on a clean Windows machine, then tests what it installed.
+name: Windows setup
+on:
+  push:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+      - name: Install again (must keep settings and passwords)
+        run: |
+          $before = Get-Content C:\hall-hub\data\passwords.txt -Raw
+          Add-Content C:\hall-hub\config.py "`n# my own change"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          if ((Get-Content C:\hall-hub\data\passwords.txt -Raw) -ne $before) { throw 'passwords changed' }
+          if (-not (Select-String '# my own change' C:\hall-hub\config.py)) { throw 'config.py was overwritten' }
+      - name: Test
+        run: C:\hall-hub\python\python.exe -X utf8 tests\smoke.py
+      - name: File sharing
+        run: |
+          $password = (Get-Content C:\hall-hub\data\files-password.txt -Raw).Trim()
+          foreach ($share in 'Music', 'Pictures', 'Camera recordings') {
+            net use "\\127.0.0.1\$share" $password "/user:$env:COMPUTERNAME\hallfiles"
+            if ($LASTEXITCODE) { throw "could not sign in to $share" }
+          }
+          Set-Content '\\127.0.0.1\Music\from-a-mac.txt' 'hello'
+          $blocked = $false
+          try { Set-Content '\\127.0.0.1\Camera recordings\x.txt' 'x' -ErrorAction Stop } catch { $blocked = $true }
+          if (-not $blocked) { throw 'recordings should be read-only' }
+      - name: Hotspot (no Wi-Fi card here, so it can only show what Windows offers to share)
+        run: |
+          Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\hall-hub\hotspot.ps1 -Name HallHub -PasswordFile C:\hall-hub\data\hotspot-password.txt -Once
+          if (-not (Get-NetAdapter 'Hall Hub loopback')) { throw 'loopback adapter missing' }
+      - name: Logs
+        if: always()
+        run: Get-ChildItem C:\hall-hub\data\*.log | ForEach-Object { "===== $($_.Name)"; Get-Content $_ -Encoding UTF8 -Tail 60 }

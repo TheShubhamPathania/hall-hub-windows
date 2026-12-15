@@ -1,0 +1,274 @@
+"""The Windows side of Hall Hub: sound, volume, screen, battery, the Bluetooth soundbar and
+the pipe to the music player. hub.py calls these and has no Windows code of its own."""
+import ctypes
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+DATA = BASE / "data"
+MPV = BASE / "mpv" / "mpv.exe"
+MPV_PIPE = r"\\.\pipe\hallhub-mpv"
+NO_WINDOW = 0x08000000               # CREATE_NO_WINDOW: no black console windows popping up
+
+
+def user_folder(name):
+    """The real path of "Music" or "Pictures", also when Windows has moved it (to OneDrive, say)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            return os.path.expandvars(winreg.QueryValueEx(key, {"Pictures": "My Pictures", "Music": "My Music"}[name])[0])
+    except (ImportError, OSError, KeyError):
+        return os.path.join(os.path.expanduser("~"), name)
+
+
+def local_path(text):
+    """A typed folder as a Path, or None for a network path. Checking a network path would make
+    Windows sign in to whatever computer it names, so those are refused before being touched."""
+    path = os.path.abspath(os.path.expanduser(os.path.expandvars(text.strip().strip('"'))))
+    return Path(path) if re.match(r"^[A-Za-z]:[\\/]", path) else None
+
+
+# ---------- sound ----------
+
+play_lock = threading.Lock()
+
+
+def play_wav(path, wait=True):
+    """Play a .wav on the current default speaker."""
+    import winsound
+    flags = winsound.SND_FILENAME | winsound.SND_NODEFAULT
+    try:
+        if wait:
+            with play_lock:
+                winsound.PlaySound(str(path), flags)
+        else:
+            winsound.PlaySound(str(path), flags | winsound.SND_ASYNC)
+    except RuntimeError as error:        # no speaker, or the file is missing
+        print("Couldn't play sound:", error, flush=True)
+
+
+def speak_to_wav(text, voice, wav):
+    """Turn text into speech with Piper. True if it worked."""
+    Path(wav).unlink(missing_ok=True)
+    env = dict(os.environ, PYTHONUTF8="1")     # otherwise Hindi text is garbled on its way to Piper
+    python = BASE / "python" / "python.exe"
+    done = subprocess.run([str(python), "-m", "piper", "-m", str(voice), "-f", str(wav)],
+                          input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          env=env, creationflags=NO_WINDOW)
+    if done.returncode:
+        print("Speech failed:", done.stderr.decode("utf-8", "replace")[-500:], flush=True)
+    return done.returncode == 0 and Path(wav).is_file()
+
+
+def com():
+    """COM has to be started once in every thread that uses it; more times is harmless."""
+    import comtypes
+    try:
+        comtypes.CoInitialize()
+    except OSError:
+        pass
+
+
+def endpoint_volume(microphone=False):
+    """Volume control of the default speaker (or microphone), looked up each time because the
+    default changes when the soundbar connects."""
+    com()
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+    device = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(1 if microphone else 0, 1)
+    return device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
+
+
+def get_volume():
+    """(percent, muted)"""
+    volume = endpoint_volume()
+    return round(volume.GetMasterVolumeLevelScalar() * 100), bool(volume.GetMute())
+
+
+def set_volume(percent, microphone=False):
+    volume = endpoint_volume(microphone)
+    volume.SetMute(0, None)
+    volume.SetMasterVolumeLevelScalar(max(0, min(100, percent)) / 100, None)
+
+
+def set_mute(on):
+    endpoint_volume().SetMute(1 if on else 0, None)
+
+
+# ---------- the music player's pipe ----------
+
+def pipe_request(line, done, timeout=1.0):
+    """Send a line to mpv's pipe and feed each line that comes back to done() until it returns
+    something. None if mpv isn't there or doesn't answer in time."""
+    import msvcrt
+    start = time.time()
+    pipe = None
+    while pipe is None:
+        try:
+            pipe = open(MPV_PIPE, "r+b", buffering=0)
+        except FileNotFoundError:        # not running, or between two connections
+            if time.time() - start > 0.2:
+                return None
+            time.sleep(0.02)
+        except OSError:                  # busy with another request
+            if time.time() - start > timeout:
+                return None
+            time.sleep(0.02)
+    peek = ctypes.windll.kernel32.PeekNamedPipe
+    peek.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p,
+                     ctypes.POINTER(ctypes.c_ulong), ctypes.c_void_p]
+    try:
+        with pipe:
+            handle = msvcrt.get_osfhandle(pipe.fileno())
+            pipe.write(line)
+            waiting, buf = ctypes.c_ulong(), b""
+            while time.time() - start < timeout:
+                if not peek(handle, None, 0, None, ctypes.byref(waiting), None):
+                    return None
+                if not waiting.value:
+                    time.sleep(0.005)
+                    continue
+                buf += pipe.read(waiting.value)
+                *lines, buf = buf.split(b"\n")
+                for item in lines:
+                    result = done(item) if item.strip() else None
+                    if result is not None:
+                        return result
+    except OSError:
+        pass
+    return None
+
+
+# ---------- screen ----------
+
+def modern_standby():
+    """True on laptops where switching the screen off also puts the laptop to sleep."""
+    buf = ctypes.create_string_buffer(256)     # SYSTEM_POWER_CAPABILITIES; byte 20 is AoAc
+    return bool(ctypes.windll.powrprof.GetPwrCapabilities(buf)) and buf.raw[20] != 0
+
+
+def set_brightness(percent):
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | "
+                    f"ForEach-Object {{ $_.WmiSetBrightness(1, {int(percent)}) }}"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, creationflags=NO_WINDOW)
+
+
+def screen_power(on):
+    """Switch the laptop's screen on or off without letting it sleep."""
+    if modern_standby():
+        set_brightness(100 if on else 0)       # the dashboard goes black too
+        return
+    user32 = ctypes.windll.user32
+    if on:
+        user32.mouse_event(1, 0, 1, 0, 0)      # a nudge of the mouse wakes the screen
+        user32.mouse_event(1, 0, -1 & 0xFFFFFFFF, 0, 0)
+    else:
+        # to every window: WM_SYSCOMMAND, SC_MONITORPOWER, 2 = off
+        user32.SendMessageTimeoutW(ctypes.c_void_p(0xFFFF), 0x0112, ctypes.c_void_p(0xF170),
+                                   ctypes.c_void_p(2), 2, 1000, None)
+
+
+def keep_awake():
+    """No sleep while the calling thread lives (the screen may still go off)."""
+    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001))
+
+
+# ---------- battery ----------
+
+def battery():
+    """(percent, "full" | "charging" | "discharging" | "plugged"), or None without a battery."""
+    class Status(ctypes.Structure):
+        _fields_ = [("ac", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+                    ("saver", ctypes.c_ubyte), ("left", ctypes.c_ulong), ("full", ctypes.c_ulong)]
+    status = Status()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        return None
+    if status.flag & 128 or status.percent > 100:      # no battery, or unknown
+        return None
+    if status.ac != 1:
+        return status.percent, "discharging"
+    if status.flag & 8:
+        return status.percent, "charging"
+    return status.percent, "full" if status.percent >= 99 else "plugged"
+
+
+# ---------- bluetooth soundbar ----------
+
+def soundbar_endpoints(name):
+    """[(device, connected)] for every speaker entry Windows has for the paired soundbar."""
+    com()
+    from pycaw.pycaw import AudioUtilities
+    devices = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 0xF)   # speakers, in any state
+    found = []
+    for i in range(devices.GetCount()):
+        device = devices.Item(i)
+        label = AudioUtilities.CreateDevice(device).FriendlyName or ""
+        if name.lower() in label.lower():
+            found.append((device, device.GetState() == 1))
+    return found
+
+
+def soundbar_connected(name):
+    return any(connected for _, connected in soundbar_endpoints(name))
+
+
+def soundbar_switch(name, connect):
+    """Connect or disconnect a paired Bluetooth speaker, like the button in Windows' Bluetooth
+    settings: it sends the Bluetooth audio driver its "reconnect" or "disconnect" request."""
+    com()
+    from ctypes import POINTER, c_ulong, c_void_p, c_wchar_p
+    from comtypes import CLSCTX_ALL, COMMETHOD, COMError, GUID, HRESULT, IUnknown
+    from pycaw.pycaw import AudioUtilities
+
+    class IConnector(IUnknown):
+        _iid_ = GUID("{9C2C4058-23F5-41DE-877A-DF3AF236A09E}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetType", (["out"], POINTER(c_ulong), "kind")),
+            COMMETHOD([], HRESULT, "GetDataFlow", (["out"], POINTER(c_ulong), "flow")),
+            COMMETHOD([], HRESULT, "ConnectTo", (["in"], c_void_p, "other")),
+            COMMETHOD([], HRESULT, "Disconnect"),
+            COMMETHOD([], HRESULT, "IsConnected", (["out"], POINTER(c_ulong), "connected")),
+            COMMETHOD([], HRESULT, "GetConnectedTo", (["out"], POINTER(c_void_p), "other")),
+            COMMETHOD([], HRESULT, "GetConnectorIdConnectedTo", (["out"], POINTER(c_wchar_p), "id")),
+            COMMETHOD([], HRESULT, "GetDeviceIdConnectedTo", (["out"], POINTER(c_wchar_p), "id")),
+        ]
+
+    class IDeviceTopology(IUnknown):
+        _iid_ = GUID("{2A07407E-6497-4A18-9787-32F79BD0D98F}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetConnectorCount", (["out"], POINTER(c_ulong), "count")),
+            COMMETHOD([], HRESULT, "GetConnector", (["in"], c_ulong, "index"),
+                      (["out"], POINTER(POINTER(IConnector)), "connector")),
+        ]
+
+    class KSPROPERTY(ctypes.Structure):
+        _fields_ = [("Set", GUID), ("Id", c_ulong), ("Flags", c_ulong)]
+
+    class IKsControl(IUnknown):
+        _iid_ = GUID("{28F54685-06FD-11D2-B27A-00A0C9223196}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "KsProperty", (["in"], POINTER(KSPROPERTY), "prop"), (["in"], c_ulong, "size"),
+                      (["in"], c_void_p, "data"), (["in"], c_ulong, "data_size"),
+                      (["out"], POINTER(c_ulong), "returned")),
+        ]
+
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    request = KSPROPERTY(GUID("{7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}"), 0 if connect else 1, 1)
+    for device, _ in soundbar_endpoints(name):
+        try:
+            topology = device.Activate(IDeviceTopology._iid_, CLSCTX_ALL, None).QueryInterface(IDeviceTopology)
+            driver = enumerator.GetDevice(topology.GetConnector(0).GetDeviceIdConnectedTo())
+            control = driver.Activate(IKsControl._iid_, CLSCTX_ALL, None).QueryInterface(IKsControl)
+            control.KsProperty(ctypes.byref(request), ctypes.sizeof(request), None, 0)
+        except COMError as error:
+            print("Soundbar request failed:", error, flush=True)
+    for _ in range(20):                  # it takes a few seconds
+        if soundbar_connected(name) == connect:
+            break
+        time.sleep(0.5)
