@@ -14,7 +14,9 @@ jobs:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - name: Add the video encoder that Windows 10 has and this server edition lacks
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded
       - name: Install
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
       - name: Install again (must keep settings and passwords)

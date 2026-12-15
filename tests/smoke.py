@@ -43,12 +43,18 @@ def recognise(model, samples):
 
 def test_speech():
     english, hindi_model = Model(str(HOME / config.VOSK_MODEL)), Model(str(HOME / config.VOSK_HINDI_MODEL))
-    said = recognise(english, speech("what time is it", config.VOICE))
-    print("English heard:", said)
-    assert hub.english_parse(said) == ("time", {}), said
-    said = recognise(hindi_model, speech("अगला गाना", config.HINDI_VOICE))
-    print("Hindi heard:", said)
-    assert hindi.parse(said), said
+    # a computer voice is harder to recognise than a person, so most have to work, not all
+    for model, voice, parse, lines in (
+            (english, config.VOICE, hub.english_parse,
+             ("what time is it", "play music", "tell me a joke", "what's the weather", "set a timer for ten minutes")),
+            (hindi_model, config.HINDI_VOICE, hindi.parse,
+             ("अगला गाना", "गाना चलाओ", "मौसम कैसा है", "कितने बजे हैं", "पांच मिनट का टाइमर लगाओ"))):
+        understood = 0
+        for line in lines:
+            said = recognise(model, speech(line, voice))
+            print(f"{line} -> heard: {said} -> {parse(said)}")
+            understood += parse(said) is not None and parse(said) == parse(line)
+        assert understood >= 4, f"only {understood} of {len(lines)} understood"
     wake = hub.WakeListener(english)
     samples = speech("hey magic", config.VOICE).reshape(-1, 1)
     assert any(wake.heard(samples[i:i + hub.BLOCK]) for i in range(0, len(samples), hub.BLOCK)), "wake phrase missed"
@@ -119,6 +125,7 @@ def test_camera():
     codec = int(video.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little")
     print("Clip:", clip, clip.stat().st_size, "bytes,", frames, "frames,", codec)
     assert frames > 40
+    assert codec.lower() in (b"h264", b"avc1"), "Windows' own H.264 encoder wasn't used"
 
 
 def test_windows_calls():
