@@ -3,10 +3,10 @@
 Turn an old Windows laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
 - **Voice assistant**: say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
-- **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. It sorts them by itself by singer, mood, genre, years, listening time and skips. The song's picture or the video itself shows on the dashboard.
+- **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. It sorts them by itself by singer, mood, genre, years, listening time and skips. The song's picture shows on the dashboard, and videos can be watched there.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
-- **Dashboard**: a photo gallery of stacked cards from any folder you pick, with clock, weather and a to-do list that the assistant manages.
+- **Dashboard**: your songs as stacked cards, what's playing and what comes next, with clock, weather and a to-do list that the assistant manages.
 
 This is the Windows version of [hall-hub](https://github.com/TheShubhamPathania/hall-hub), which runs on Debian. Nothing is wiped: Windows stays as it is.
 
@@ -173,24 +173,23 @@ Copy songs and videos from your Mac into the folders as usual. Within a few minu
 
 ### Gallery
 
-The dashboard shows your photos as stacked cards: the front photo stays for a few seconds (the white bar shows how long), then slides away and the next one comes forward. It loops forever.
+The dashboard shows songs as stacked cards, each with its picture. While music plays, the front card is the song you hear and the ones behind it come next.
 
-- **Which folder**: `GALLERY_DIR` in `config.py`, your Windows Pictures folder to start with. Folders inside it are included. It can be any folder inside your user folder, or on a USB hard disk such as `D:\Photos`.
-- **How long each photo stays**: `GALLERY_SECONDS` in `config.py`, 10 to start with.
-- **Order**: `GALLERY_ORDER = "name"` shows them A to Z, one after another. `"shuffle"` mixes them.
+- Click the front card to pause, and again to go on. Click a card behind it to jump to that song. **‹ ›** go to the previous and next song.
+- With nothing playing, songs from your music folder go round, a new one every 10 seconds. Click one to play it.
+- A song's picture comes from the song file, or from `cover.jpg` or `folder.jpg` in the same folder. A song without one gets a coloured card.
 
-**Change it from your phone or Mac** without touching `config.py`: open the dashboard (http://hallhub.local:8000), tap **Auto-looping · 10s** above the photos, type the folder path (for example `D:\Photos\Goa trip`) and the seconds, then tap **Save**. The laptop screen switches within a few seconds. The **‹ ›** arrows go back and forward on the device you're using.
+**♪ Songs** above the cards lists every song and video. Click one to play it; the rest of that list follows. You can search, or sort by mood, singer and so on. It works from a phone or Mac too, and the sound always comes from the laptop.
 
-New photos copied into the folder show up within 5 minutes.
+Photos aren't shown on the dashboard any more.
 
-### Songs and videos on the dashboard
+### Videos on the dashboard
 
-While something plays, it takes the gallery's place: a song shows its picture, a video plays there. The photos come back when it stops.
+A playing video shows its picture in the gallery like a song does. Click **▶ Watch video** above it to see the video there, and **✕ Close video** to go back to the cards.
 
 - All the music commands work for videos too: pause, next, skip ahead, volume.
 - "Play Tum Hi Ho" looks at songs first, then videos. Say "play Tum Hi Ho **video**" for the video.
 - Most kinds play: MP4, MOV, MKV, WebM, AVI, WMV, MPG, 3GP and FLV. Ones that Edge can't show, such as old AVI files, are converted while they play, at fewer pictures per second.
-- A song's picture comes from the song file, or from `cover.jpg` or `folder.jpg` in the same folder.
 - On a phone or Mac the dashboard shows the video too, without sound. The sound comes from the laptop.
 - Videos with no sound at all are skipped.
 
@@ -223,7 +222,17 @@ A few rarer settings, such as a second webcam, are in `C:\hall-hub\config.py`. O
 
 ## Updating
 
-Download and run the new `HallHubSetup.exe`. Your settings, passwords, to-do list, alarms, songs and recordings are kept.
+On the laptop, press **Alt + F4** to close the dashboard, then **Windows + R**. Paste this and press Enter:
+
+```
+powershell -NoExit -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/TheShubhamPathania/hall-hub-windows/main/installer/update.ps1 | iex"
+```
+
+Click **Yes** when Windows asks. It downloads the newest version (about 1.6 GB, so it needs internet), checks it, installs it over the old one and opens the dashboard again. There's nothing else to do or change, and the same command works for every later update. If you already have the newest version, it says so and stops.
+
+Your settings, passwords, to-do list, alarms, songs and recordings are kept.
+
+No internet on the laptop? Download the new [HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe) on another computer, bring it on a USB stick and double-click it.
 
 ## Troubleshooting
 
@@ -237,7 +246,8 @@ What the hub hears and does is written to `C:\hall-hub\data\hub.log`, which open
 | HallHub Wi‑Fi doesn't appear | See [the hotspot section](#if-the-hotspot-doesnt-start) |
 | `hallhub.local` not found | Use `192.168.137.1` |
 | Can't sign in to file sharing | User `hallfiles`, with the password shown in **Hall Hub Settings** |
-| "No microphone found" on the dashboard | **Settings → Privacy → Microphone**: turn on access, also for desktop apps. Check the mic in **Settings → System → Sound → Input** |
+| "Windows is blocking the microphone" on the dashboard | Open **Hall Hub Settings** on the desktop, click **Microphone permission…** and turn on every switch, also for desktop apps. The hub notices by itself |
+| "No microphone found" or "The microphone is silent" | Check that it's plugged in, not muted, and chosen in **Settings → System → Sound → Input**. The bar next to **Microphone** in **Hall Hub Settings** moves when it hears you |
 | Doesn't wake up | Say "Hey Magic" clearly as two words, closer to the laptop. The log shows `Wake check:` when it hears something close |
 | It didn't understand a command | The log shows what it heard (`Heard:`) and what it did (`Command:`). Speak after the beep |
 | Camera not working | Close other programs that use the webcam. **Settings → Privacy → Camera**: turn on access for desktop apps. Try `CAMERA_NUMBER = 1` |

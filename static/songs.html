@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Songs, sorted</title>
+<title>Songs</title>
 <style>
   :root { --bg: #ECEBF3; --ink: #1B1D30; --muted: #5F627A; --line: #D9D8E4; --accent: #5B5BD6; }
   * { box-sizing: border-box; }
@@ -18,30 +18,49 @@
   details { background: #fff; border-radius: 12px; margin-bottom: 8px; }
   summary { padding: 12px 18px; cursor: pointer; font-weight: 600; }
   summary span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .back { display: inline-block; padding: 8px 0; min-height: 44px; color: var(--accent); text-decoration: none; font-weight: 600; }
+  #now { position: sticky; top: 0; z-index: 1; margin: 0 0 12px; padding: 10px 18px; border-radius: 12px; background: var(--accent); color: #fff; overflow-wrap: anywhere; }
+  #now:empty { display: none; }
+  #now.problem { background: #B3261E; }
+  #find { width: 100%; font: inherit; min-height: 44px; padding: 8px 14px; margin-bottom: 12px; border: 1px solid #A9A8BC; border-radius: 8px; background: #fff; color: inherit; }
   ol { list-style: none; margin: 0; padding: 0 18px 12px; }
-  li { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
-  li small { display: block; color: var(--muted); font-size: 14px; }
+  li { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  li.none { padding: 8px 0; }
+  li button { display: block; width: 100%; min-height: 44px; padding: 8px; border: 0; border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  li button:hover { background: #F1F0F9; }
+  li button::before { content: "▶"; float: left; width: 28px; color: var(--accent); }
+  li button[aria-current=true] { font-weight: 600; color: var(--accent); }
+  li button[aria-current=true]::before { content: "♪"; }
+  li small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 28px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Songs, sorted</h1>
+  <a class="back" href="/">‹ Dashboard</a>
+  <h1>Songs</h1>
   <p id="note" role="status">Loading…</p>
+  <p id="now" role="status"></p>
+  <input id="find" type="search" placeholder="Find a song or artist" aria-label="Find a song or artist" autocomplete="off">
   <nav id="by" aria-label="Sort by"></nav>
   <div id="groups"></div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 const name = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-let songs = [], by = "Mood";
+let songs = [], by = "All songs", playing = null;
 
+const shown = () => {
+  const words = $("find").value.toLowerCase().split(/\s+/).filter(Boolean);
+  return songs.filter((s) => { const text = [s.title, ...s.artists].join(" ").toLowerCase(); return words.every((w) => text.includes(w)); });
+};
 function grouped(keys, none) {
   const groups = new Map();
-  for (const s of songs) for (const k of keys(s).length ? keys(s) : [none]) groups.set(k, [...(groups.get(k) || []), s]);
+  for (const s of shown()) for (const k of keys(s).length ? keys(s) : [none]) groups.set(k, [...(groups.get(k) || []), s]);
   return [...groups].sort((a, b) => (a[0] === none) - (b[0] === none) || b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
-const ordered = (title, value, keep = () => true) => [[title, songs.filter(keep).sort((a, b) => value(b) - value(a)).slice(0, 100)]];
+const ordered = (title, value, keep = () => true) => [[title, shown().filter(keep).sort((a, b) => value(b) - value(a)).slice(0, 100)]];
 const VIEWS = {
+  "All songs": () => [["All songs", shown().sort((a, b) => a.title.localeCompare(b.title))]],
   "Mood": () => grouped((s) => s.moods.map(name), "No clear mood"),
   "Artist": () => grouped((s) => s.artists, "Unknown artist"),
   "Genre": () => grouped((s) => s.genre ? [s.genre] : [], "Unknown genre"),
@@ -61,17 +80,54 @@ function show() {
   const groups = VIEWS[by]();
   $("groups").replaceChildren(...groups.map(([title, list]) => {
     const box = document.createElement("details"), head = document.createElement("summary"), count = document.createElement("span"), rows = document.createElement("ol");
-    box.open = groups.length === 1;
+    box.open = groups.length === 1 || !!$("find").value.trim();
     head.textContent = title; count.textContent = list.length; head.append(count);
-    rows.append(...list.map((s) => {
-      const row = document.createElement("li"), small = document.createElement("small");
-      row.textContent = s.title;
+    rows.append(...list.map((s, i) => {
+      const row = document.createElement("li"), button = document.createElement("button"), small = document.createElement("small");
+      button.type = "button"; button.dataset.key = s.key; button.textContent = s.title;
+      button.setAttribute("aria-current", s.key === playing);
+      button.onclick = () => play(s, [...list.slice(i), ...list.slice(0, i)]);      // then the rest of this list
       small.textContent = [s.artists.join(", "), s.video && "video", s.minutes && `${s.minutes} min listened`, s.skips && `skipped ${s.skips}×`].filter(Boolean).join(" · ");
-      row.append(small); return row;
+      button.append(small); row.append(button); return row;
     }));
-    if (!list.length) { const row = document.createElement("li"); row.textContent = "Nothing here yet."; rows.append(row); }
+    if (!list.length) { const row = document.createElement("li"); row.className = "none"; row.textContent = $("find").value.trim() ? "No song matches that." : "Nothing here yet."; rows.append(row); }
     box.append(head, rows); return box;
   }));
+}
+function tell(text, problem = false) {
+  if ($("now").textContent !== text) $("now").textContent = text;
+  $("now").classList.toggle("problem", problem);
+}
+function mark(key) {
+  playing = key;
+  for (const b of document.querySelectorAll("li button")) b.setAttribute("aria-current", b.dataset.key === key);
+}
+let busyUntil = 0, problemUntil = 0;
+async function play(s, list) {
+  problemUntil = 0; busyUntil = Date.now() + 4000;         // the player needs a moment to start
+  tell(`Starting ${s.title}…`);
+  mark(s.key);
+  try {
+    const res = await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: list.map((x) => x.key) }) });
+    if (!res.ok) failed((await res.json()).error || "That didn't play.");
+  } catch (e) { failed("Couldn't reach Hall Hub. Is it running?"); }
+}
+function failed(text) { busyUntil = 0; problemUntil = Date.now() + 6000; mark(null); tell(text, true); }
+async function follow() {
+  try {
+    const { song } = await (await fetch("/api/state")).json();
+    if (Date.now() < problemUntil) return;
+    if (song) { busyUntil = 0; tell(`${song.paused ? "Paused" : "Playing"}: ${[song.title, song.artist].filter(Boolean).join(" · ")}`); if (song.key !== playing) mark(song.key); }
+    else if (Date.now() > busyUntil) { tell(""); if (playing) mark(null); }
+  } catch (e) { /* the next try may work */ }
+}
+setInterval(follow, 2000);
+follow();
+$("find").oninput = show;
+if (location.hostname === "127.0.0.1") {     // the laptop's own screen goes back to the dashboard by itself
+  let used = Date.now();
+  for (const kind of ["pointermove", "pointerdown", "keydown", "wheel", "touchmove"]) addEventListener(kind, () => { used = Date.now(); }, { passive: true });
+  setInterval(() => { if (Date.now() - used > 120000) location.href = "/"; }, 5000);
 }
 fetch("/api/songs").then((r) => r.json()).then((data) => {
   songs = data.songs;

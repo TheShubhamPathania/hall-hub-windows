@@ -25,6 +25,7 @@ import wave
 from pathlib import Path
 from subprocess import DEVNULL
 
+import numpy as np
 import sounddevice as sd
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from vosk import KaldiRecognizer, Model as VoskModel
@@ -246,9 +247,43 @@ def is_video(path):
     return Path(path).suffix.lower() in VIDEO_EXT
 
 
+media_files = {}                         # key -> path, for every song and video seen so far
+
+
 def media_key(path):
     """A short name for a file, so its real path isn't sent to phones."""
-    return hashlib.sha1(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    key = hashlib.sha1(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    media_files[key] = str(path)
+    return key
+
+
+def media_file(key):
+    """The song or video behind a key, or None. Only files from the library or the playlist have one."""
+    if key not in media_files:           # the hub was restarted since the page got this key
+        for path in scan_music() + scan_videos():
+            media_key(path)
+    return media_files.get(key)
+
+
+GALLERY_CARDS = 4                        # the song that's playing and the ones after it
+
+
+def up_next():
+    """The song that's playing and the next few, for the gallery's cards."""
+    if not music_alive():
+        return []
+
+    def prop(name):
+        return (mpv_send("get_property", name) or {}).get("data")
+
+    pos, count = prop("playlist-pos"), prop("playlist-count") or 0
+    cards = []
+    for i in range(pos, min(count, pos + GALLERY_CARDS)) if isinstance(pos, int) and pos >= 0 else ():
+        path = prop(f"playlist/{i}/filename")
+        if path:
+            title, artist = library.split_name(Path(path).stem)
+            cards.append({"index": i + 1, "key": media_key(path), "title": title, "artist": artist, "video": is_video(path)})
+    return cards
 
 
 cover_cache = {}
@@ -263,8 +298,8 @@ def cover_art(path):
         if is_video(path):
             import video
             frame = video.thumbnail(path)
-            cover_cache[path] = ("image/jpeg", frame) if frame else None
-            return cover_cache[path]
+            art = cover_cache[path] = ("image/jpeg", frame) if frame else None
+            return art
         import mutagen
         tags = mutagen.File(path)
         if tags is not None:
@@ -293,15 +328,24 @@ def cover_art(path):
     return art
 
 
+player_lock = threading.RLock()          # a click and a voice command at once must not start two players
+
+
 def stop_music():
     global music, music_gen
-    if music_alive():
-        music.terminate()
-    music = None
-    music_gen += 1
+    with player_lock:
+        if music_alive():
+            music.terminate()
+        music = None
+        music_gen += 1
 
 
 def play_files(paths, shuffle=False):
+    with player_lock:
+        start_player(paths, shuffle)
+
+
+def start_player(paths, shuffle):
     global music, music_gen
     stop_music()
     PLAYLIST.write_text("\n".join(str(p) for p in paths) + "\n", encoding="utf-8")
@@ -311,6 +355,20 @@ def play_files(paths, shuffle=False):
         args.insert(1, "--shuffle")
     music = subprocess.Popen(args, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, creationflags=winsys.NO_WINDOW)
     music_gen += 1
+
+
+def play_card(index, key):
+    """Jump to a song further down the playlist. False if the playlist has changed since."""
+    global music_gen
+    if not music_alive():
+        return False
+    path = (mpv_send("get_property", f"playlist/{index - 1}/filename") or {}).get("data")
+    if not path or media_key(path) != key:
+        return False
+    music_gen += 1
+    mpv_send("set_property", "playlist-pos", index - 1)
+    unpause()
+    return True
 
 
 KEEPS_RESUME = {"what", "who", "shuffle_on", "shuffle_off", "repeat_on", "repeat_off"}
@@ -1834,6 +1892,7 @@ def api_state():
     if info:
         info.pop("path")
     snapshot["song"] = info
+    snapshot["up_next"] = up_next() if info else []
     snapshot["now_playing"] = now_playing()
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
     snapshot["gallery"] = gallery_settings()
@@ -1858,9 +1917,11 @@ def allowed_folder(folder):
 
 
 @app.route("/api/cover")
-def api_cover():
-    info = music_info()
-    art = cover_art(info["path"]) if info else None
+@app.route("/api/cover/<key>")
+def api_cover(key=None):
+    """The picture of the song that's playing, or of any song by its key."""
+    path = media_file(key) if key else (music_info() or {}).get("path")
+    art = cover_art(path) if path else None
     if not art:
         return Response(status=404)
     return Response(art[1], mimetype=art[0], headers={"Cache-Control": "max-age=3600"})
@@ -2020,6 +2081,16 @@ def api_settings_save():
     return jsonify(saved=True)
 
 
+@app.route("/api/settings/microphone", methods=["GET", "POST"])
+def api_microphone():
+    """How the microphone is doing. POST opens Windows' permission screen for it."""
+    if request.method == "POST":
+        if not isinstance(request.get_json(silent=True), dict):      # only our own page can send this
+            return jsonify(error="Nothing to do."), 400
+        winsys.open_microphone_settings()
+    return jsonify(problem=microphone["problem"], hint=microphone["hint"], level=round(microphone["level"] / 32768, 4))
+
+
 @app.route("/api/settings/folders")
 def api_folders():
     """The folder picker on the Settings screen."""
@@ -2068,10 +2139,38 @@ def api_songs():
     rows = []
     for song in song_library():
         used = library.use_of(song["path"], use)
-        rows.append({"title": song["title"], "artists": sorted(set(song["artists"])), "moods": sorted(library.song_moods(song)),
+        rows.append({"key": media_key(song["path"]), "title": song["title"], "artists": sorted(set(song["artists"])), "moods": sorted(library.song_moods(song)),
                      "genre": song["genre"], "year": song["year"], "added": song["added"], "video": is_video(song["path"]),
                      "minutes": round(used["seconds"] / 60, 1), "plays": used["plays"], "skips": used["skips"]})
     return jsonify(songs=rows, listening=moods.available() and bool(library.next_unheard(song_library())))
+
+
+@app.route("/api/play", methods=["POST"])
+def api_play():
+    """Clicks on the dashboard and the Songs page. One of:
+    {"keys": [...]}          play these songs, in this order
+    {"index": 3, "key": ..}  jump to a song in the playlist
+    {"action": "next"}       or previous, pause, resume"""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Nothing to play."), 400
+    if isinstance(body.get("keys"), list):
+        if not body["keys"] or not isinstance(body["keys"][0], str):
+            return jsonify(error="Nothing to play."), 400
+        first = media_file(body["keys"][0])
+        if not first or not Path(first).is_file():
+            return jsonify(error="That song isn't on the laptop any more."), 404
+        paths = [media_files[key] for key in body["keys"] if isinstance(key, str) and key in media_files]
+        play_files(paths)
+    elif isinstance(body.get("index"), int):
+        if not play_card(body["index"], body.get("key")):
+            return jsonify(error="The playlist has changed."), 409
+    elif body.get("action") in ("next", "previous", "pause", "resume"):
+        music_control(body["action"])
+    else:
+        return jsonify(error="Nothing to play."), 400
+    mark_used()
+    return jsonify(ok=True)
 
 
 @app.route("/photos/<path:name>")
@@ -2081,12 +2180,62 @@ def photo(name):
 
 # ---------- main ----------
 
+SILENT_SECONDS = 60                      # a working microphone always picks up a little noise
+microphone = {"problem": "", "hint": "", "level": 0, "heard_at": 0}
+
+
+class SilentMicrophone(Exception):
+    """The microphone opened, but nothing at all comes out of it."""
+
+
+def microphone_name():
+    try:
+        return sd.query_devices(kind="input")["name"]
+    except (sd.PortAudioError, ValueError):
+        return ""
+
+
+def microphone_trouble(error):
+    """Find out why the microphone doesn't work, and show that with what to do about it."""
+    if winsys.microphone_blocked():
+        problem = "Windows is blocking the microphone"
+        hint = "Open Hall Hub Settings, click “Microphone permission”, and turn on every switch there, also for desktop apps."
+    elif not microphone_name():
+        problem, hint = "No microphone found", "Plug one in, or turn it on in Windows Settings → System → Sound → Input."
+    elif isinstance(error, SilentMicrophone):
+        problem = "The microphone is silent"
+        hint = "Check that it isn't muted (some laptops have a key for that) and is the one chosen in Windows Settings → System → Sound → Input."
+    else:
+        problem, hint = "The microphone doesn't start", "Close other programs that use it, then restart the laptop."
+    if problem != microphone["problem"]:
+        print("Microphone problem:", problem, "|", microphone_name() or "no device", "|", repr(error), flush=True)
+    microphone.update(problem=problem, hint=hint, level=0)
+    set_state(status=problem, heard="", reply=hint)
+
+
+def microphone_heard(data):
+    """Keeps the level for the Settings screen. Any sound at all means that the microphone works."""
+    level = int(np.abs(data.astype("int32")).max())
+    microphone["level"] = level
+    if level:
+        microphone["heard_at"] = time.monotonic()
+        if microphone["problem"]:
+            print("The microphone works again:", microphone_name(), flush=True)
+            microphone.update(problem="", hint="")
+            set_state(status=f"Say “{WAKE_NAME}”", reply="")
+    elif time.monotonic() - microphone["heard_at"] > SILENT_SECONDS:
+        raise SilentMicrophone
+
+
 def listen_once(wake, speech_models):
     """Wait for the wake phrase, then hear and carry out one command."""
-    set_state(status=f"Say “{WAKE_NAME}”")
+    if not microphone["problem"]:        # a problem stays on the screen until there is sound
+        set_state(status=f"Say “{WAKE_NAME}”")
     with sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK) as stream:
+        microphone["heard_at"] = time.monotonic()
         while True:
             data, _ = stream.read(BLOCK)
+            microphone_heard(data)
             if wake.heard(data):
                 break
         mark_used()
@@ -2141,14 +2290,14 @@ def main():
         del speech_models["en"]
     make_beep()
     say(t("Hall hub ready.", "हॉल हब तैयार है।"))
+    print("Microphone:", microphone_name() or "none", "- blocked by Windows" if winsys.microphone_blocked() else "", flush=True)
 
     while True:
         try:
             listen_once(wake, speech_models)
-        except sd.PortAudioError as error:   # no microphone, or it was unplugged
-            print("Microphone problem:", error, flush=True)
-            set_state(status="No microphone found")
-            time.sleep(10)
+        except (sd.PortAudioError, SilentMicrophone) as error:     # blocked, unplugged or muted
+            microphone_trouble(error)
+            time.sleep(1 if isinstance(error, SilentMicrophone) else 10)
             sd._terminate()              # look again at which microphones there are
             sd._initialize()
 

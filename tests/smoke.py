@@ -124,6 +124,27 @@ def test_every_listed_command():
                     assert parse(example), f"not understood: {example}"
 
 
+def check_clicks(web):
+    """Clicking a song in the list or the gallery plays it, and the gallery knows what comes next."""
+    listed = {s["title"]: s["key"] for s in web.get("/api/songs").json["songs"]}
+    first, second = listed["तेरा गाना"], listed["Tum Hi Ho"]
+
+    def playing(key):
+        deadline = time.time() + 20
+        while (web.get("/api/state").json["song"] or {}).get("key") != key:
+            assert time.time() < deadline, "the clicked song didn't start"
+            time.sleep(0.2)
+    assert web.post("/api/play", json={"keys": [first, second]}).status_code == 200
+    playing(first)
+    cards = web.get("/api/state").json["up_next"]
+    assert [c["key"] for c in cards] == [first, second] and "path" not in cards[0], cards
+    assert web.post("/api/play", json={"index": 2, "key": first}).status_code == 409
+    assert web.post("/api/play", json={"index": 2, "key": second}).status_code == 200
+    playing(second)
+    assert web.post("/api/play", json={"keys": ["0123456789abcdef"]}).status_code == 404
+    assert web.post("/api/play", json={"action": "stop everything"}).status_code == 400
+
+
 def test_music():
     music = Path(config.MUSIC_DIR)
     for name in ("Tum Hi Ho - Arijit Singh.wav", "तेरा गाना - कोई.wav"):
@@ -153,6 +174,7 @@ def test_music():
         assert all(hub.mpv_send("get_property", "pause") for _ in range(50)), "a reply went missing"
         print("50 player requests:", round(time.time() - began, 2), "s")
         assert hub.search_songs("tum hee ho", hub.scan_music())
+        check_clicks(hub.app.test_client())
         hub.stop_music()
         assert hub.mpv_send("get_property", "pause") is None
     finally:
@@ -202,6 +224,8 @@ def test_video():
             assert part.status_code == 206 and len(part.data) == 100, part.status
             assert web.get("/api/video/0123456789abcdef").status_code == 404
             assert web.get("/api/cover").mimetype == "image/jpeg"
+            assert web.get("/api/cover/" + song["key"]).mimetype == "image/jpeg"
+            assert web.get("/api/cover/0123456789abcdef").status_code == 404
             hub.mpv_send("seek", 20, "absolute")
             time.sleep(1)
             stream = web.get("/api/frames/" + song["key"], buffered=False)
@@ -259,6 +283,22 @@ def test_windows_calls():
             print("Sound:", repr(error))
     winsys.screen_power(False)
     winsys.screen_power(True)
+
+
+def test_microphone_permission():
+    import winreg
+    path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged"
+    assert not winsys.microphone_blocked(), "the installer should allow the microphone"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+        winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Deny")
+        try:
+            assert winsys.microphone_blocked()
+            hub.microphone_trouble(hub.sd.PortAudioError("test"))
+            assert "blocking" in hub.get_state("status"), hub.get_state("status")
+        finally:
+            winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow")
+    hub.microphone_heard(np.full((hub.BLOCK, 1), -32768, "int16"))      # sound again: the note goes away
+    assert not hub.microphone["problem"] and hub.get_state("status").startswith("Say")
 
 
 def get(url, data=None, headers=None):

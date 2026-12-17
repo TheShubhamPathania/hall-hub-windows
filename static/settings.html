@@ -24,6 +24,8 @@
   button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
   button:disabled { opacity: .6; cursor: default; }
   .second { background: #ECECFB; color: #3F3FB0; justify-self: start; }
+  meter { display: block; width: 100%; height: 14px; margin-bottom: 8px; }
+  #micnote.bad { color: var(--red); }
   .path { overflow-wrap: anywhere; }
   dialog { width: min(560px, 92vw); height: min(600px, 88vh); border: 0; border-radius: 16px; padding: 0; color: var(--ink); }
   dialog[open] { display: flex; flex-direction: column; }
@@ -60,6 +62,9 @@
       <select id="REPLY_LANGUAGE"><option value="hindi">Hindi</option><option value="english">English</option></select></div>
     <div class="row"><label for="HINDI_VOICE">Hindi voice</label>
       <select id="HINDI_VOICE"><option value="hi_IN-priyamvada-medium.onnx">Priyamvada (female)</option><option value="hi_IN-rohan-medium.onnx">Rohan (male)</option></select></div>
+    <div class="row"><div>Microphone<small id="micnote" role="status">Checking…</small></div>
+      <div><meter id="miclevel" min="0" max="1" aria-label="How loud the microphone hears you"></meter>
+        <button type="button" class="second" id="micopen">Microphone permission…</button></div></div>
     <div class="row"><label for="WAKE_CONFIDENCE">“Hey Magic”</label>
       <select id="WAKE_CONFIDENCE" data-kind="number"><option value="0.5">Wakes easily (if it misses you)</option><option value="0.65">Normal</option><option value="0.8">Strict (if it wakes by mistake)</option></select></div>
     <div class="row"><label for="AI_COMMANDS">Understand my own words (AI)<small>For English commands that aren't on the list. Works without internet. Replies to those can take several seconds</small></label><input id="AI_COMMANDS" type="checkbox"></div>
@@ -198,6 +203,22 @@ $("form").addEventListener("submit", async (e) => {
   } catch { say("Couldn't reach Hall Hub. Is it running?", "red"); }
   finally { $("save").disabled = false; }
 });
+// ---------- microphone ----------
+async function microphone() {
+  let text = "Can't check: Hall Hub isn't answering", bad = true, level = 0;
+  try {
+    const mic = await (await fetch("/api/settings/microphone")).json();
+    bad = !!mic.problem; level = mic.level;
+    text = bad ? `${mic.problem}. ${mic.hint}` : "Say something: the bar should move";
+  } catch { /* said in the text */ }
+  if ($("micnote").textContent !== text) $("micnote").textContent = text;
+  $("micnote").classList.toggle("bad", bad);
+  $("miclevel").value = Math.sqrt(level);      // speech is quiet next to the loudest possible sound
+  setTimeout(microphone, 400);
+}
+$("micopen").onclick = () => fetch("/api/settings/microphone", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+  .catch(() => say("Couldn't open Windows' settings", "red"));
+microphone();
 load().catch(() => say("Couldn't load the settings. Is Hall Hub running?", "red"));
 </script>
 </body>

@@ -27,9 +27,7 @@ MUSIC_DIR = user_folder("Music")      # or your own, e.g. r"D:\Songs"
 # Videos: "play videos" looks here and in the songs folder
 VIDEO_DIR = user_folder("Videos")
 
-# Gallery: the photos shown as stacked cards, one after another (folders inside are fine).
-# Starting values: you can also change the folder and the seconds from the dashboard on
-# your phone (tap the "Auto-looping" button). Those changes are kept in data/gallery.json.
+# The photo gallery. The dashboard shows songs there now, so these three aren't used at the moment.
 GALLERY_DIR = user_folder("Pictures")   # or your own, e.g. r"D:\Photos\Goa trip"
 GALLERY_SECONDS = 10                    # how long each photo stays in front
 GALLERY_ORDER = "name"                  # "name" (A to Z) or "shuffle"

@@ -4,6 +4,7 @@ import ctypes
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -125,6 +126,26 @@ def set_volume(percent, microphone=False):
     volume = endpoint_volume(microphone)
     volume.SetMute(0, None)
     volume.SetMasterVolumeLevelScalar(max(0, min(100, percent)) / 100, None)
+
+
+def microphone_blocked():
+    """True when a switch in Windows' microphone privacy settings keeps Hall Hub from listening."""
+    import winreg
+    store = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+    for root, name in ((winreg.HKEY_LOCAL_MACHINE, store), (winreg.HKEY_CURRENT_USER, store),
+                       (winreg.HKEY_CURRENT_USER, store + r"\NonPackaged"),                  # all desktop apps
+                       (winreg.HKEY_CURRENT_USER, store + "\\NonPackaged\\" + sys.executable.replace("\\", "#"))):
+        try:
+            with winreg.OpenKey(root, name) as key:
+                if winreg.QueryValueEx(key, "Value")[0] == "Deny":
+                    return True
+        except OSError:                  # never set, which means allowed
+            continue
+    return False
+
+
+def open_microphone_settings():
+    os.startfile("ms-settings:privacy-microphone")
 
 
 def set_mute(on):
