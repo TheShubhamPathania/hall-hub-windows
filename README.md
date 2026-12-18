@@ -245,6 +245,8 @@ No internet on the laptop? Download the new [HallHubSetup.exe](https://github.co
 
 ## 32-bit Windows
 
+**[Step-by-step setup guide with screenshots (PDF)](docs/hall-hub-32bit-setup-guide.pdf)**: installing, first settings, using it from your phone or Mac, updating and troubleshooting.
+
 Some of the programs Hall Hub is built on aren't made for 32-bit Windows, so **HallHubSetup-32bit.exe** works without them:
 
 - **Voice**: it speaks with Windows' own voice instead of Piper's. The installer adds Windows' Hindi voice when the laptop has internet. Without it, replies are in English (it still understands Hindi). To add it later: **Settings → Time & Language → Speech → Add voices → Hindi**, then restart the laptop.
