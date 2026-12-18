@@ -109,6 +109,8 @@ jobs:
           if (Get-NetAdapter 'Hall Hub loopback' -ErrorAction SilentlyContinue) { throw 'the loopback adapter is still there' }
       - name: The update command from the README (installs the newest release)
         if: github.ref_type != 'tag'
+        env:
+          HALLHUB_GITHUB_TOKEN: ${{ github.token }}     # GitHub limits its shared machines without one
         run: |
           $release = Invoke-RestMethod https://api.github.com/repos/${{ github.repository }}/releases/latest -Headers @{ Authorization = "Bearer ${{ github.token }}" }
           $name = Split-Path $env:SETUP -Leaf

@@ -9,8 +9,13 @@
     $work = Join-Path $env:TEMP 'HallHubUpdate'
 
     Write-Host 'Looking for the newest Hall Hub...'
-    try { $release = Invoke-RestMethod 'https://api.github.com/repos/TheShubhamPathania/hall-hub-windows/releases/latest' -UseBasicParsing }
-    catch { throw "Couldn't reach GitHub. Updating needs internet. ($($_.Exception.Message))" }
+    $headers = @{}
+    if ($env:HALLHUB_GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:HALLHUB_GITHUB_TOKEN" }     # only the build machine has one
+    try { $release = Invoke-RestMethod 'https://api.github.com/repos/TheShubhamPathania/hall-hub-windows/releases/latest' -Headers $headers -UseBasicParsing }
+    catch {
+        if ("$($_.Exception.Message)" -match '403|429') { throw 'GitHub is busy with too many requests from this network. Try again in an hour.' }
+        throw "Couldn't reach GitHub. Updating needs internet. ($($_.Exception.Message))"
+    }
     $newest = [version]$release.tag_name.TrimStart('v')
 
     # the 32-bit version on 32-bit Windows, or where it's already installed (64-bit Windows lists it under WOW6432Node)

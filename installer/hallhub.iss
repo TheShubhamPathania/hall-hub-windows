@@ -3,12 +3,6 @@
   #define Version "1.0.0"
 #endif
 ; iscc /DBits32 builds HallHubSetup-32bit.exe from build\files made by build.ps1 -Bits 32
-#ifdef Bits32
-  ; Windows' own 64-bit programs when the 32-bit installer is tried on 64-bit Windows (as GitHub does)
-  #define Sys "{sysnative}"
-#else
-  #define Sys "{sys}"
-#endif
 
 [Setup]
 AppId={{6B0E0E0B-3B55-4A0C-9C0B-4B1B7C1C7A10}
@@ -72,7 +66,13 @@ Name: "{group}\Camera recordings"; Filename: "{app}\recordings"
 
 [UninstallRun]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\run.py"" --stop"; WorkingDir: "{app}"; RunOnceId: "StopHub"; Flags: runhidden
-Filename: "{#Sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
+#ifdef Bits32
+; the 64-bit PowerShell when the 32-bit version is tried on 64-bit Windows (as GitHub does)
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden 64bit; Check: IsWin64
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo32"; Flags: runhidden; Check: not IsWin64
+#else
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
+#endif
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
@@ -86,13 +86,24 @@ var
   Configured: Boolean;
 
 function PowerShell(const Arguments: String; var Code: Integer): Boolean;
-begin
 #ifdef Bits32
-  Result := Exec(ExpandConstant('{#Sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
-#else
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
-#endif
+var
+  Redirected: Boolean;
+begin
+  { the 64-bit PowerShell when the 32-bit version is tried on 64-bit Windows (as GitHub does), the
+    same way the 64-bit installer gets it: through System32 with the 32-bit redirection off }
+  if IsWin64 then Redirected := EnableFsRedirection(False);
+  try
+    Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  finally
+    if IsWin64 then EnableFsRedirection(Redirected);
+  end;
 end;
+#else
+begin
+  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+#endif
 
 function InitializeSetup: Boolean;
 var
@@ -128,7 +139,7 @@ procedure OpenSignIn(Sender: TObject);
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{#Sys}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  Exec(ExpandConstant('{sys}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure InitializeWizard;
