@@ -56,7 +56,9 @@ AUDIO_EXT = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma"}
 VIDEO_EXT = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".3gp", ".flv", ".ts", ".vob"}
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 WAKE_NAME = config.WAKE_PHRASES[0].title()          # "Hey Magic"
-HINDI = config.REPLY_LANGUAGE == "hindi" and winsys.can_speak_hindi()     # English until Windows has a Hindi voice
+VOICE = config.VOICE_ASSISTANT       # off: nothing listens or speaks
+# replies in English until Windows has a Hindi voice (32-bit Windows has no Piper)
+HINDI = config.REPLY_LANGUAGE == "hindi" and (not VOICE or winsys.can_speak_hindi())
 CITY = config.CITY_HINDI if HINDI else config.CITY
 
 state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False, "screen": "on",
@@ -141,6 +143,8 @@ def say(text):
     last_spoken = text
     print("Hub:", text, flush=True)
     set_state(reply=text)
+    if not VOICE:
+        return
     with speak_lock:
         was_playing = music_is_playing()
         if was_playing:
@@ -1832,13 +1836,19 @@ def mark_used():
 
 
 def screen_loop():
-    """Turns the screen off after config.SCREEN_OFF_MINUTES with nobody using the assistant."""
+    """Turns the screen off after config.SCREEN_OFF_MINUTES with nobody using the assistant or
+    the laptop itself, and on again when someone touches the keyboard, mouse or touchpad."""
     while True:
         time.sleep(15)
         try:
-            if music_is_playing() and (config.SCREEN_ON_WHILE_MUSIC or (music_info() or {}).get("video")):
+            # music keeps the screen on only for the dashboard on the laptop's own screen
+            if config.DASHBOARD_ON_SCREEN and music_is_playing() and (config.SCREEN_ON_WHILE_MUSIC or (music_info() or {}).get("video")):
                 mark_used()
-            idle = time.time() - last_used
+            touched = winsys.idle_seconds()
+            if get_state("screen") == "off" and touched < 20:
+                mark_used()
+                set_screen(True)
+            idle = min(time.time() - last_used, touched)
             if idle > config.SCREEN_OFF_MINUTES * 60 and get_state("screen") == "on":
                 set_screen(False)
         except Exception as error:       # this loop must keep running whatever happens
@@ -1898,6 +1908,11 @@ def api_state():
     snapshot["paused"] = bool(snapshot["now_playing"]) and not music_is_playing()
     snapshot["gallery"] = gallery_settings()
     snapshot["panel_left"] = max(0, round(snapshot.pop("panel_until") - time.time()))
+    snapshot["voice"] = VOICE
+    try:
+        snapshot["volume"], snapshot["muted"] = winsys.get_volume()
+    except Exception:                    # no speaker; Windows audio errors come in many types
+        snapshot["volume"] = snapshot["muted"] = None
     return jsonify(snapshot)
 
 
@@ -2167,12 +2182,32 @@ def api_play():
     elif isinstance(body.get("index"), int):
         if not play_card(body["index"], body.get("key")):
             return jsonify(error="The playlist has changed."), 409
-    elif body.get("action") in ("next", "previous", "pause", "resume"):
+    elif body.get("action") in ("next", "previous", "pause", "resume", "stop"):
         music_control(body["action"])
     else:
         return jsonify(error="Nothing to play."), 400
     mark_used()
     return jsonify(ok=True)
+
+
+@app.route("/api/volume", methods=["POST"])
+def api_volume():
+    """The dashboard's volume buttons: {"change": 10} or -10, or {"mute": true}."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Nothing to change."), 400
+    try:
+        if isinstance(body.get("change"), int) and not isinstance(body["change"], bool):
+            winsys.set_volume(winsys.get_volume()[0] + max(-20, min(20, body["change"])))
+        elif isinstance(body.get("mute"), bool):
+            winsys.set_mute(body["mute"])
+        else:
+            return jsonify(error="Nothing to change."), 400
+        volume, muted = winsys.get_volume()
+    except Exception as error:           # no speaker; Windows audio errors come in many types
+        print("Couldn't change the volume:", error, flush=True)
+        return jsonify(error="The laptop has no speaker to change."), 503
+    return jsonify(volume=volume, muted=muted)
 
 
 @app.route("/photos/<path:name>")
@@ -2272,12 +2307,18 @@ def main():
         threading.Thread(target=soundbar_loop, daemon=True).start()
     if config.SCREEN_OFF_MINUTES:
         threading.Thread(target=screen_loop, daemon=True).start()
-    threading.Thread(target=alarm_loop, daemon=True).start()
     threading.Thread(target=listening_loop, daemon=True).start()
     threading.Thread(target=sorting_loop, daemon=True).start()
+    mpv_send("quit")                     # a player left over from a hub that crashed
+    if not VOICE:                        # only the music, the dashboard and the loops above
+        say(t("Hall hub ready.", "हॉल हब तैयार है।"))
+        print("The voice assistant is off: nothing listens to the microphone", flush=True)
+        set_state(status="Voice assistant off")
+        while True:
+            time.sleep(3600)
+    threading.Thread(target=alarm_loop, daemon=True).start()     # alarms and timers are set by voice
     if config.AI_COMMANDS and ai.server_command():
         threading.Thread(target=warm_up_ai, daemon=True).start()
-    mpv_send("quit")                     # a player left over from a hub that crashed
     try:
         winsys.set_volume(100, microphone=True)
     except Exception as error:           # no microphone yet; the listening loop reports it

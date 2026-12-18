@@ -59,7 +59,7 @@ def test_speech():
              ("अगला गाना", "गाना चलाओ", "मौसम कैसा है", "कितने बजे हैं", "पांच मिनट का टाइमर लगाओ"))):
         if parse is hindi.parse and not winsys.can_speak_hindi():
             print("No Hindi voice on this Windows (32-bit uses Windows' own), so Hindi isn't spoken here")
-            assert not hub.HINDI, "replies must be in English without a Hindi voice"
+            assert not (hub.HINDI and hub.VOICE), "spoken replies must be in English without a Hindi voice"
             continue
         understood = 0
         for line in lines:
@@ -155,6 +155,10 @@ def check_clicks(web):
     playing(second)
     assert web.post("/api/play", json={"keys": ["0123456789abcdef"]}).status_code == 404
     assert web.post("/api/play", json={"action": "stop everything"}).status_code == 400
+    assert web.post("/api/play", json={"action": "stop"}).status_code == 200      # the dashboard's ■ button
+    assert web.get("/api/state").json["song"] is None
+    assert web.post("/api/volume", json={"change": 10}).status_code in (200, 503)    # 503: no speaker here
+    assert web.post("/api/volume", json={"change": True}).status_code == 400
 
 
 def test_music():
@@ -405,6 +409,15 @@ def test_whole_thing():
     assert "Goa trip/समुद्र 1.jpg" in listed, listed
     assert get(dash + "/photos/" + urllib.request.quote("Goa trip/समुद्र 1.jpg"))[0] == 200
     assert get(dash + "/songs")[0] == 200 and "songs" in json.loads(get(dash + "/api/songs")[1])
+    deadline = time.time() + 60
+    while (state := json.loads(get(dash + "/api/state")[1]))["status"] != "Voice assistant off":
+        assert time.time() < deadline, state["status"]
+        time.sleep(1)
+    assert state["voice"] is False
+    log = (HOME / "data" / "hub.log").read_text(encoding="utf-8")
+    assert "voice assistant is off" in log and "Wake phrase" not in log, "nothing may listen to the microphone"
+    own = socket.gethostbyname(socket.gethostname())
+    assert get(f"http://{own}:8000/")[0] == 200, "phones and Macs must reach the dashboard"
     assert get(dash + "/api/gallery", {"folder": r"\\somewhere\share"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": r"C:\Windows"})[0] == 400
     assert get(dash + "/api/gallery", {"folder": str(photos)})[0] == 200

@@ -184,10 +184,23 @@
   .p-bar { display: flex; align-items: center; gap: 1vh; margin-top: .9vh; font-size: 1.45vh; color: var(--muted); }
   .p-track { flex: 1; height: .55vh; border-radius: 1vh; background: rgba(27, 29, 48, .1); overflow: hidden; }
   #pfill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), #8E7CF6); }
+  .p-ctl { flex: none; display: flex; flex-direction: column; align-items: center; gap: .8vh; }
+  .p-row { display: flex; align-items: center; gap: .6vh; }
+  .p-btn { width: 4.4vh; height: 4.4vh; border-radius: 50%; border: 1px solid var(--line); background: var(--card-solid); color: var(--ink);
+           font-size: 1.9vh; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+  .p-btn.big { width: 5.4vh; height: 5.4vh; background: var(--ink); color: #fff; border: 0; font-size: 2.2vh; }
+  .p-btn:disabled { opacity: .35; cursor: default; }
+  .p-btn:focus-visible { outline: .3vh solid var(--accent); outline-offset: .2vh; }
+  #pvol { min-width: 5.4vh; text-align: center; font-size: 1.6vh; color: var(--muted); }
   .p-next { width: 24%; flex: none; border-left: 1px solid var(--line); padding-left: 1.6vh; min-width: 0; }
   .p-next span { display: block; font-size: 1.45vh; color: var(--faint); letter-spacing: .08em; text-transform: uppercase; }
   .p-next b { display: block; font-size: 1.8vh; font-weight: 600; margin-top: .3vh; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .p-next:has(b:empty) { display: none; }
+
+  /* ---------- voice assistant off: no assistant, commands or to-do list (they're said by voice) ---------- */
+  body.novoice .assistant, body.novoice .fab, body.novoice .todo { display: none; }
+  body.novoice .wrap { grid-template-columns: 25% minmax(0, 1fr); grid-template-areas: "clock gallery" "weather gallery" "bottom bottom"; }
+  body.novoice .player { flex: 1; width: auto; }
 
   /* ---------- commands: floating button and panel ---------- */
   .fab { align-self: center; flex: none; width: 8.4vh; height: 8.4vh; border: 0; border-radius: 50%; cursor: pointer;
@@ -240,6 +253,8 @@
     .assistant { border-radius: 6vw; } #mode { font-size: 3.4vw; } .mic { width: 10vw; height: 10vw; } .mic svg { width: 4.6vw; height: 4.6vw; }
     #status { font-size: 4.2vw; } #reply { font-size: 3.4vw; white-space: normal; }
     .player { width: auto; } .cover { width: 18vw; height: 18vw; } #ptitle { font-size: 4.6vw; } #partist { font-size: 3.6vw; }
+    .player { flex-wrap: wrap; } .p-ctl { width: 100%; flex-direction: row; justify-content: center; gap: 4vw; }
+    .p-btn { width: 9vw; height: 9vw; font-size: 4vw; } .p-btn.big { width: 11vw; height: 11vw; font-size: 4.6vw; } #pvol { font-size: 3.2vw; min-width: 10vw; }
     .p-tag, .p-pos, .p-bar, .p-next span { font-size: 2.8vw; } .p-next b { font-size: 3.4vw; } .p-next { display: none; }
     .fab { position: fixed; right: 5vw; bottom: 5vw; z-index: 80; width: 15vw; height: 15vw; }
     .fab svg { width: 6vw; height: 6vw; }
@@ -336,6 +351,20 @@
         <div id="ptitle"></div>
         <div id="partist"></div>
         <div class="p-bar num"><span id="pnow">0:00</span><div class="p-track"><div id="pfill"></div></div><span id="plen">0:00</span></div>
+      </div>
+      <div class="p-ctl">
+        <div class="p-row">
+          <button class="p-btn" type="button" data-act="previous" aria-label="Previous song">⏮</button>
+          <button class="p-btn big" type="button" id="ptoggle" aria-label="Play">▶</button>
+          <button class="p-btn" type="button" data-act="next" aria-label="Next song">⏭</button>
+          <button class="p-btn" type="button" data-act="stop" aria-label="Stop the music">■</button>
+        </div>
+        <div class="p-row">
+          <button class="p-btn" type="button" data-vol="-10" aria-label="Quieter">−</button>
+          <button class="p-btn" type="button" id="pmute" aria-label="Mute">🔊</button>
+          <span id="pvol" class="num" aria-live="polite"></span>
+          <button class="p-btn" type="button" data-vol="10" aria-label="Louder">+</button>
+        </div>
       </div>
       <div class="p-next"><span>Up next</span><b id="pnext"></b></div>
     </div>
@@ -448,8 +477,20 @@ const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s
 let song = null, songAt = 0, coverKey = null;
 function showSong(s) {
   const player = $("player");
-  player.hidden = !s;
-  if (!s) { song = null; return; }
+  player.hidden = !s && !document.body.classList.contains("novoice");     // without voice, its buttons stay
+  for (const b of player.querySelectorAll("[data-act]")) b.disabled = !s;
+  $("ptoggle").textContent = s && !s.paused ? "❚❚" : "▶";
+  $("ptoggle").setAttribute("aria-label", !s ? "Play music" : s.paused ? "Play" : "Pause");
+  if (!s) {
+    song = null; coverKey = null;
+    player.classList.remove("is-paused");
+    $("cover").classList.remove("has-art");
+    $("ptag").textContent = "Nothing playing"; $("ppos").textContent = ""; $("pnext").textContent = "";
+    $("ptitle").textContent = "Pick a song";
+    $("partist").textContent = "Click one in the gallery or in ♪ Songs, or press ▶";
+    $("pnow").textContent = $("plen").textContent = "0:00"; $("pfill").style.width = "0";
+    return;
+  }
   song = s; songAt = performance.now();
   player.classList.toggle("is-paused", s.paused);
   $("ptag").textContent = s.paused ? "Paused" : "Now playing";
@@ -551,6 +592,25 @@ function fitPlaying() {
   playing.box.style.height = w / ratio + "px";
 }
 
+function showVolume(volume, muted) {
+  const none = volume == null;
+  for (const b of document.querySelectorAll("[data-vol], #pmute")) b.disabled = none;
+  $("pvol").textContent = none ? "" : muted ? "Muted" : volume + "%";
+  $("pmute").textContent = muted ? "🔇" : "🔊";
+  $("pmute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
+  $("pmute").dataset.muted = muted ? "1" : "";
+}
+async function volume(what) {
+  try {
+    const res = await fetch("/api/volume", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
+    if (res.ok) { const v = await res.json(); showVolume(v.volume, v.muted); }
+  } catch (e) { /* refresh says the hub isn't answering */ }
+}
+for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => play({ action: b.dataset.act });
+for (const b of document.querySelectorAll("[data-vol]")) b.onclick = () => volume({ change: Number(b.dataset.vol) });
+$("pmute").onclick = () => volume({ mute: !$("pmute").dataset.muted });
+$("ptoggle").onclick = () => play({ action: !song ? "next" : song.paused ? "resume" : "pause" });     // "next" with nothing on starts music
+
 function showAssistant(s) {
   $("status").textContent = s.status;
   $("reply").textContent = s.heard ? `“${s.heard}” → ${s.reply}` : s.reply;
@@ -562,6 +622,8 @@ async function refresh() {
   try {
     const s = await (await fetch("/api/state")).json();
     document.body.classList.toggle("asleep", s.screen === "off");
+    document.body.classList.toggle("novoice", s.voice === false);
+    showVolume(s.volume, s.muted);
     showAssistant(s);
     showWeather(s.weather);
     showTodo(s.todo_items || (s.todo || []).map(text => ({ text })));
@@ -803,7 +865,7 @@ $("cclose").onclick = () => setPanel(false);
 $("cmds").onclick = event => { if (event.target === $("cmds")) setPanel(false); };
 addEventListener("keydown", event => { if (event.key === "Escape" && (cmdLocal || cmdHub)) setPanel(false); });
 
-addEventListener("resize", fit);
+new ResizeObserver(fit).observe(stage);     // the window, or the player bar appearing, changes its size
 fit(); tick(); refresh().then(loadSongs); loadGuide(); showPanel();
 setInterval(tick, 250);
 (async function keepFresh() {              // a video needs to follow a pause or a skip quickly

@@ -307,6 +307,16 @@ def screen_power(on):
                                    ctypes.c_void_p(2), 2, 1000, None)
 
 
+def idle_seconds():
+    """How long since anyone touched the laptop's keyboard, mouse or touchpad."""
+    class LastInput(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("time", ctypes.c_uint)]
+    last = LastInput(ctypes.sizeof(LastInput))
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return float("inf")
+    return ((ctypes.windll.kernel32.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000
+
+
 def keep_awake():
     """No sleep while the calling thread lives (the screen may still go off)."""
     ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000001))

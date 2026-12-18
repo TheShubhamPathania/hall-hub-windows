@@ -36,6 +36,10 @@ GALLERY_ORDER = "name"                  # "name" (A to Z) or "shuffle"
 # first, see README.md). Empty = laptop speakers
 SOUNDBAR_NAME = ""
 
+# The voice assistant ("Hey Magic"). Off: nothing listens to the microphone or speaks, which
+# leaves the laptop free for the camera, the music and the dashboard on your phone or Mac.
+VOICE_ASSISTANT = False
+
 # Reply language: "hindi" or "english". Commands are understood in both languages either way;
 # this picks the language of the spoken replies.
 REPLY_LANGUAGE = "hindi"
@@ -51,8 +55,8 @@ AI_COMMANDS = False
 HOTSPOT_NAME = "HallHub"
 # Let phones and Macs on the hotspot open the dashboard at http://hallhub.local:8000
 DASHBOARD_ON_NETWORK = True
-# Show the dashboard full screen on the laptop after sign-in
-DASHBOARD_ON_SCREEN = True
+# Show the dashboard full screen on the laptop after sign-in (the desktop icon still opens it)
+DASHBOARD_ON_SCREEN = False
 
 # Security camera
 CAMERA_NUMBER = 0                       # 0 = built-in webcam, 1 = a second one

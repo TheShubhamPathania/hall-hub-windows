@@ -2,11 +2,11 @@
 
 Turn an old Windows laptop into a hub that sits in the hall and runs by itself. **It doesn't need home internet.**
 
-- **Voice assistant**: say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
+- **Voice assistant** (off unless you turn it on in **Hall Hub Settings**): say "Hey Magic", then ask in Hindi or English. Speech is understood on the laptop itself, so it works with no internet and costs nothing to use. It knows over 60 commands: music, volume, to-do list, timers, alarms, reminders, weather, sums and more.
 - **Music and videos**: finds and plays songs and videos stored on the laptop, through a Bluetooth soundbar. It sorts them by itself by singer, mood, genre, years, listening time and skips. The song's picture shows on the dashboard, and videos can be watched there.
 - **Security camera**: the webcam records motion clips and keeps them for 30 days.
 - **Its own Wi‑Fi hotspot**: your MacBook or iPhone joins it to open the files, live camera, dashboard and terminal.
-- **Dashboard**: your songs as stacked cards, what's playing and what comes next, with clock, weather and a to-do list that the assistant manages.
+- **Dashboard on your phone or Mac**: open the laptop's address in a browser to pick songs and videos, play, pause, skip and change the volume, with clock and weather. The sound comes from the laptop. The laptop's own screen stays free and turns off by itself.
 
 This is the Windows version of [hall-hub](https://github.com/TheShubhamPathania/hall-hub), which runs on Debian. Nothing is wiped: Windows stays as it is.
 
@@ -36,13 +36,15 @@ Only weather updates need internet. The last forecast stays on screen, marked wi
 5. On the **Start by itself** page, click **Open sign-in settings**, click your name, untick **Users must enter a user name and password**, click **OK**, and type your Windows password twice (not the PIN). Without this, the hub waits at the password screen after a power cut. Anyone who opens the laptop can then use it.
 6. Click **Finish** and let the laptop restart.
 
-The hub, the camera, the HallHub Wi‑Fi and the dashboard appear by themselves within a minute or two.
+The hub, the camera and the HallHub Wi‑Fi start by themselves within a minute or two. Then join the **HallHub** Wi‑Fi on your phone or Mac and open **http://hallhub.local:8000** (or http://192.168.137.1:8000) for the dashboard.
 
 The installer puts everything in `C:\hall-hub`. It keeps the laptop awake with the lid closed, names it `hallhub`, opens the hub to your own network in the firewall, and shares the Music, Pictures and recordings folders with a password.
 
 ### 2. Choose your settings
 
-Press **Alt + F4** to close the dashboard, then open **Hall Hub Settings** on the desktop. Pick your city (needs internet), the reply language and anything else, then click **Save**. The **Hall Hub** icon brings the dashboard back.
+Open **Hall Hub Settings** on the laptop's desktop. Pick your city (needs internet) and anything else, then click **Save**. The **Hall Hub** icon on the desktop shows the dashboard on the laptop too, if you ever want it there (**Alt + F4** closes it).
+
+The voice assistant and the dashboard on the laptop's own screen are off, so the laptop's processor is left for the camera and the music. Turn them on under **Voice assistant** and **Show the dashboard on the laptop after sign-in**.
 
 ### 3. Pair the soundbar (optional)
 
@@ -91,6 +93,8 @@ Any internet the laptop gets refreshes the weather and is shared with devices on
 HallHub drops for a few seconds when the laptop switches to a new internet connection.
 
 ### Voice commands (say "Hey Magic", wait for the beep, then speak)
+
+Only with **Voice assistant** turned on in **Hall Hub Settings**. The to-do list, timers and alarms are set by voice, so the dashboard shows them only then.
 
 Everything is understood on the laptop: no internet, no account, no cost per question. Hindi and English are recognised side by side, so either works at any time. `REPLY_LANGUAGE` picks the language of the spoken replies. Each line below lists a few ways to say the same thing.
 
@@ -172,6 +176,10 @@ Copy songs and videos from your Mac into the folders as usual. Within a few minu
 - It listens to each new song once, one at a time. A big collection takes a few hours the first time.
 - The mood models are from the [Music Technology Group, UPF](https://essentia.upf.edu/models.html), under CC BY-NC-SA 4.0: fine at home, not for something you sell. The language model is Qwen3 1.7B (Apache 2.0).
 
+### Playing music from your phone or Mac
+
+The bar at the bottom of the dashboard has **⏮ ▶ ⏭ ■** (previous, play or pause, next, stop) and the volume (**− 🔊 +**, where 🔊 mutes). **▶** with nothing on starts your music, the songs you've heard least first.
+
 ### Gallery
 
 The dashboard shows songs as stacked cards, each with its picture. While music plays, the front card is the song you hear and the ones behind it come next.
@@ -196,10 +204,10 @@ A playing video shows its picture in the gallery like a song does. Click **▶ W
 
 ### Screen sleep
 
-If nobody says "Hey Magic" for 10 minutes, the screen turns off and stays black, so anyone walking into the hall sees a laptop that looks switched off. The security camera keeps recording the whole time.
+If nobody uses the laptop (or says "Hey Magic") for 10 minutes, the screen turns off and stays black, so anyone walking into the hall sees a laptop that looks switched off. The security camera and the music keep going the whole time.
 
-- Say **"Hey Magic"** and the screen comes back on.
-- While music is playing, the screen stays on. While a video is playing, it always does.
+- Touch the keyboard, mouse or touchpad (or say **"Hey Magic"**) and the screen comes back on within 15 seconds.
+- With the dashboard shown on the laptop, the screen stays on while music is playing. While a video is playing, it always does.
 - Phones and Macs on the HallHub Wi‑Fi still see the dashboard normally.
 - The laptop's power light stays on, and some webcams have a light that shows while recording.
 

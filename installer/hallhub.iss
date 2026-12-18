@@ -3,6 +3,12 @@
   #define Version "1.0.0"
 #endif
 ; iscc /DBits32 builds HallHubSetup-32bit.exe from build\files made by build.ps1 -Bits 32
+#ifdef Bits32
+  ; Windows' own 64-bit programs when the 32-bit installer is tried on 64-bit Windows (as GitHub does)
+  #define Sys "{sysnative}"
+#else
+  #define Sys "{sys}"
+#endif
 
 [Setup]
 AppId={{6B0E0E0B-3B55-4A0C-9C0B-4B1B7C1C7A10}
@@ -66,7 +72,7 @@ Name: "{group}\Camera recordings"; Filename: "{app}\recordings"
 
 [UninstallRun]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\run.py"" --stop"; WorkingDir: "{app}"; RunOnceId: "StopHub"; Flags: runhidden
-Filename: "{sysnative}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
+Filename: "{#Sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
@@ -81,8 +87,11 @@ var
 
 function PowerShell(const Arguments: String; var Code: Integer): Boolean;
 begin
-  { the 64-bit PowerShell, also when the 32-bit installer runs on 64-bit Windows }
-  Result := Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+#ifdef Bits32
+  Result := Exec(ExpandConstant('{#Sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+#else
+  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+#endif
 end;
 
 function InitializeSetup: Boolean;
@@ -119,7 +128,7 @@ procedure OpenSignIn(Sender: TObject);
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sysnative}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  Exec(ExpandConstant('{#Sys}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure InitializeWizard;

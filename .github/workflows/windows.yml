@@ -26,6 +26,16 @@ jobs:
         shell: powershell
     steps:
       - uses: actions/checkout@v5
+      - name: Keep the downloaded models, so the build works when a model's website is down
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/files/models
+            build/files/vosk-model-*
+            build/files/*.onnx
+            build/files/*.onnx.json
+            build/files/llama
+          key: downloads-${{ matrix.bits }}-${{ hashFiles('installer/build.ps1') }}
       - name: Collect everything
         run: .\installer\build.ps1 -Bits ${{ matrix.bits }}
       - name: Build the installer

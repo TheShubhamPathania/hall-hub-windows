@@ -59,16 +59,17 @@
       <button type="button" class="second" data-pick="VIDEO_DIR">Browse…</button><div class="problem" data-for="VIDEO_DIR"></div></div>
   </section>
   <section><h2>Voice</h2>
-    <div class="row"><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small><small id="nohindi" class="warn" hidden>Windows has no Hindi voice yet, so it replies in English. To add one: Windows Settings → Time &amp; Language → Speech → Add voices → Hindi, then restart the laptop.</small></label>
+    <div class="row"><label for="VOICE_ASSISTANT">Voice assistant (“Hey Magic”)<small>Off leaves the laptop free for the camera, the music and the dashboard on your phone or Mac. Nothing listens to the microphone then</small></label><input id="VOICE_ASSISTANT" type="checkbox"></div>
+    <div class="row" data-voice><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small><small id="nohindi" class="warn" hidden>Windows has no Hindi voice yet, so it replies in English. To add one: Windows Settings → Time &amp; Language → Speech → Add voices → Hindi, then restart the laptop.</small></label>
       <select id="REPLY_LANGUAGE"><option value="hindi">Hindi</option><option value="english">English</option></select></div>
-    <div class="row" data-needs="piper"><label for="HINDI_VOICE">Hindi voice</label>
+    <div class="row" data-needs="piper" data-voice><label for="HINDI_VOICE">Hindi voice</label>
       <select id="HINDI_VOICE"><option value="hi_IN-priyamvada-medium.onnx">Priyamvada (female)</option><option value="hi_IN-rohan-medium.onnx">Rohan (male)</option></select></div>
-    <div class="row"><div>Microphone<small id="micnote" role="status">Checking…</small></div>
+    <div class="row" data-voice><div>Microphone<small id="micnote" role="status">Checking…</small></div>
       <div><meter id="miclevel" min="0" max="1" aria-label="How loud the microphone hears you"></meter>
         <button type="button" class="second" id="micopen">Microphone permission…</button></div></div>
-    <div class="row"><label for="WAKE_CONFIDENCE">“Hey Magic”</label>
+    <div class="row" data-voice><label for="WAKE_CONFIDENCE">“Hey Magic”</label>
       <select id="WAKE_CONFIDENCE" data-kind="number"><option value="0.5">Wakes easily (if it misses you)</option><option value="0.65">Normal</option><option value="0.8">Strict (if it wakes by mistake)</option></select></div>
-    <div class="row" data-needs="ai"><label for="AI_COMMANDS">Understand my own words (AI)<small>For English commands that aren't on the list. Works without internet. Replies to those can take several seconds</small></label><input id="AI_COMMANDS" type="checkbox"></div>
+    <div class="row" data-needs="ai" data-voice><label for="AI_COMMANDS">Understand my own words (AI)<small>For English commands that aren't on the list. Works without internet. Replies to those can take several seconds</small></label><input id="AI_COMMANDS" type="checkbox"></div>
     <div class="row"><label for="SOUNDBAR_NAME">Bluetooth soundbar<small>Pair it in Windows' Bluetooth settings first. Empty = laptop speakers</small></label>
       <input id="SOUNDBAR_NAME" list="speakers" autocomplete="off"><datalist id="speakers"></datalist><div class="problem" data-for="SOUNDBAR_NAME"></div></div>
   </section>
@@ -76,7 +77,7 @@
     <div class="row"><label for="SCREEN_OFF_MINUTES">Turn off after (minutes)<small>0 keeps it on</small></label>
       <input id="SCREEN_OFF_MINUTES" type="number" min="0" max="600" data-kind="number"><div class="problem" data-for="SCREEN_OFF_MINUTES"></div></div>
     <div class="row"><label for="SCREEN_ON_WHILE_MUSIC">Keep it on while music plays</label><input id="SCREEN_ON_WHILE_MUSIC" type="checkbox"></div>
-    <div class="row"><label for="DASHBOARD_ON_SCREEN">Show the dashboard after sign-in</label><input id="DASHBOARD_ON_SCREEN" type="checkbox"></div>
+    <div class="row"><label for="DASHBOARD_ON_SCREEN">Show the dashboard on the laptop after sign-in<small>Off: open it on your phone or Mac instead. The Hall Hub icon on the desktop still opens it here</small></label><input id="DASHBOARD_ON_SCREEN" type="checkbox"></div>
     <div class="row"><label for="DASHBOARD_ON_NETWORK">Let phones open the dashboard</label><input id="DASHBOARD_ON_NETWORK" type="checkbox"></div>
   </section>
   <section><h2>Wi‑Fi hotspot</h2>
@@ -104,7 +105,11 @@
 <div class="bar"><div><button id="save" form="form">Save</button><span id="message" role="status"></span></div></div>
 <script>
 const $ = (id) => document.getElementById(id);
-let was = {}, city = null;
+let was = {}, city = null, can = {};
+function showVoiceRows() {       // only what this Windows can do (32-bit has less), and only with the voice assistant on
+  for (const row of document.querySelectorAll("[data-voice], [data-needs]"))
+    row.hidden = (row.dataset.needs && !can[row.dataset.needs]) || (row.hasAttribute("data-voice") && !$("VOICE_ASSISTANT").checked);
+}
 
 function read(el) { return el.tagName === "SMALL" ? el.textContent : el.type === "checkbox" ? el.checked : el.dataset.kind === "number" ? (el.value === "" ? "" : Number(el.value)) : el.value.trim(); }
 function say(text, colour) { $("message").textContent = text; $("message").style.color = `var(--${colour || "muted"})`; }
@@ -121,8 +126,9 @@ async function load() {
     el.value = value;
   }
   $("citynow").textContent = `Now: ${was.CITY}`;
-  for (const row of document.querySelectorAll("[data-needs]")) row.hidden = !data.can[row.dataset.needs];   // 32-bit Windows
-  $("nohindi").hidden = data.can.hindi_voice || was.REPLY_LANGUAGE !== "hindi";
+  can = data.can;
+  showVoiceRows();
+  $("nohindi").hidden = data.can.hindi_voice || was.REPLY_LANGUAGE !== "hindi" || !was.VOICE_ASSISTANT;
   $("speakers").replaceChildren(...data.speakers.map((s) => new Option(s)));
   $("access").replaceChildren(...data.access.flatMap(([what, value]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");
@@ -219,6 +225,7 @@ async function microphone() {
   $("miclevel").value = Math.sqrt(level);      // speech is quiet next to the loudest possible sound
   setTimeout(microphone, 400);
 }
+$("VOICE_ASSISTANT").onchange = showVoiceRows;
 $("micopen").onclick = () => fetch("/api/settings/microphone", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
   .catch(() => say("Couldn't open Windows' settings", "red"));
 microphone();
