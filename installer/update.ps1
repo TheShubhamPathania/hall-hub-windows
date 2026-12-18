@@ -7,27 +7,35 @@
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $dir = 'C:\hall-hub'
     $work = Join-Path $env:TEMP 'HallHubUpdate'
-    $setup = Join-Path $work 'HallHubSetup.exe'
 
     Write-Host 'Looking for the newest Hall Hub...'
     try { $release = Invoke-RestMethod 'https://api.github.com/repos/TheShubhamPathania/hall-hub-windows/releases/latest' -UseBasicParsing }
     catch { throw "Couldn't reach GitHub. Updating needs internet. ($($_.Exception.Message))" }
-    $file = $release.assets | Where-Object { $_.name -eq 'HallHubSetup.exe' } | Select-Object -First 1
-    if (-not $file) { throw 'The newest release has no installer yet. Try again in a few minutes.' }
     $newest = [version]$release.tag_name.TrimStart('v')
 
-    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6B0E0E0B-3B55-4A0C-9C0B-4B1B7C1C7A10}_is1'
+    # the 32-bit version on 32-bit Windows, or where it's already installed (64-bit Windows lists it under WOW6432Node)
+    $uninstall = 'Microsoft\Windows\CurrentVersion\Uninstall\{6B0E0E0B-3B55-4A0C-9C0B-4B1B7C1C7A10}_is1'
+    $key = "HKLM:\SOFTWARE\$uninstall"
+    $bits = if ([Environment]::Is64BitOperatingSystem) { 64 } else { 32 }
+    if ($env:HALLHUB_BITS -in '32', '64') { $bits = [int]$env:HALLHUB_BITS }     # only the build machine sets this
+    if ($bits -eq 64 -and -not (Test-Path $key) -and (Test-Path "HKLM:\SOFTWARE\WOW6432Node\$uninstall")) {
+        $key, $bits = "HKLM:\SOFTWARE\WOW6432Node\$uninstall", 32
+    }
     $current = [version]'0.0.0'
     if (Test-Path $key) { $current = [version](Get-ItemProperty $key).DisplayVersion }
+    $name = if ($bits -eq 32) { 'HallHubSetup-32bit.exe' } else { 'HallHubSetup.exe' }
     if ($current -ge $newest) { Write-Host "Hall Hub $current is already the newest version." -ForegroundColor Green; return }
+    $file = $release.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    if (-not $file) { throw "The newest release has no $name yet. Try again in a few minutes." }
 
     if (-not ("$($file.digest)" -match '^sha256:([0-9a-f]{64})$')) { throw 'GitHub gave no checksum for the installer, so it was not used.' }
     $checksum = $Matches[1]
     New-Item -ItemType Directory -Force $work | Out-Null
+    $setup = Join-Path $work $name
     $complete = { (Test-Path $setup) -and (Get-Item $setup).Length -eq $file.size -and (Get-FileHash $setup -Algorithm SHA256).Hash -eq $checksum }
     if (-not (& $complete)) {
         Remove-Item $setup -ErrorAction SilentlyContinue
-        Write-Host ("Downloading Hall Hub {0} ({1:N1} GB). Hall Hub keeps working meanwhile..." -f $newest, ($file.size / 1GB))
+        Write-Host ("Downloading Hall Hub {0}, {2}-bit ({1:N1} GB). Hall Hub keeps working meanwhile..." -f $newest, ($file.size / 1GB), $bits)
         & "$env:SystemRoot\System32\curl.exe" --location --fail --retry 5 --retry-delay 5 --progress-bar --output $setup $file.browser_download_url
         if ($LASTEXITCODE) { throw "The download failed (curl code $LASTEXITCODE). Check the internet and the free disk space, then run the command again." }
         if (-not (& $complete)) { Remove-Item $setup; throw 'The download was damaged. Run the command again.' }

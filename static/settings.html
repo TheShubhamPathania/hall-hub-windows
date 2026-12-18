@@ -25,7 +25,8 @@
   button:disabled { opacity: .6; cursor: default; }
   .second { background: #ECECFB; color: #3F3FB0; justify-self: start; }
   meter { display: block; width: 100%; height: 14px; margin-bottom: 8px; }
-  #micnote.bad { color: var(--red); }
+  #micnote.bad, .row small.warn { color: var(--red); }
+  .row[hidden] { display: none; }
   .path { overflow-wrap: anywhere; }
   dialog { width: min(560px, 92vw); height: min(600px, 88vh); border: 0; border-radius: 16px; padding: 0; color: var(--ink); }
   dialog[open] { display: flex; flex-direction: column; }
@@ -58,16 +59,16 @@
       <button type="button" class="second" data-pick="VIDEO_DIR">Browse…</button><div class="problem" data-for="VIDEO_DIR"></div></div>
   </section>
   <section><h2>Voice</h2>
-    <div class="row"><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small></label>
+    <div class="row"><label for="REPLY_LANGUAGE">Replies in<small>It understands both either way</small><small id="nohindi" class="warn" hidden>Windows has no Hindi voice yet, so it replies in English. To add one: Windows Settings → Time &amp; Language → Speech → Add voices → Hindi, then restart the laptop.</small></label>
       <select id="REPLY_LANGUAGE"><option value="hindi">Hindi</option><option value="english">English</option></select></div>
-    <div class="row"><label for="HINDI_VOICE">Hindi voice</label>
+    <div class="row" data-needs="piper"><label for="HINDI_VOICE">Hindi voice</label>
       <select id="HINDI_VOICE"><option value="hi_IN-priyamvada-medium.onnx">Priyamvada (female)</option><option value="hi_IN-rohan-medium.onnx">Rohan (male)</option></select></div>
     <div class="row"><div>Microphone<small id="micnote" role="status">Checking…</small></div>
       <div><meter id="miclevel" min="0" max="1" aria-label="How loud the microphone hears you"></meter>
         <button type="button" class="second" id="micopen">Microphone permission…</button></div></div>
     <div class="row"><label for="WAKE_CONFIDENCE">“Hey Magic”</label>
       <select id="WAKE_CONFIDENCE" data-kind="number"><option value="0.5">Wakes easily (if it misses you)</option><option value="0.65">Normal</option><option value="0.8">Strict (if it wakes by mistake)</option></select></div>
-    <div class="row"><label for="AI_COMMANDS">Understand my own words (AI)<small>For English commands that aren't on the list. Works without internet. Replies to those can take several seconds</small></label><input id="AI_COMMANDS" type="checkbox"></div>
+    <div class="row" data-needs="ai"><label for="AI_COMMANDS">Understand my own words (AI)<small>For English commands that aren't on the list. Works without internet. Replies to those can take several seconds</small></label><input id="AI_COMMANDS" type="checkbox"></div>
     <div class="row"><label for="SOUNDBAR_NAME">Bluetooth soundbar<small>Pair it in Windows' Bluetooth settings first. Empty = laptop speakers</small></label>
       <input id="SOUNDBAR_NAME" list="speakers" autocomplete="off"><datalist id="speakers"></datalist><div class="problem" data-for="SOUNDBAR_NAME"></div></div>
   </section>
@@ -120,6 +121,8 @@ async function load() {
     el.value = value;
   }
   $("citynow").textContent = `Now: ${was.CITY}`;
+  for (const row of document.querySelectorAll("[data-needs]")) row.hidden = !data.can[row.dataset.needs];   // 32-bit Windows
+  $("nohindi").hidden = data.can.hindi_voice || was.REPLY_LANGUAGE !== "hindi";
   $("speakers").replaceChildren(...data.speakers.map((s) => new Option(s)));
   $("access").replaceChildren(...data.access.flatMap(([what, value]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");

@@ -14,8 +14,9 @@ This is the Windows version of [hall-hub](https://github.com/TheShubhamPathania/
 
 ## What you need
 
-- A laptop with **Windows 10, 64-bit, version 1809 or newer**, with a webcam, mic, Wi‑Fi and Bluetooth. Built for an Intel Pentium with 8 GB RAM.
-- To check: press **Windows + R**, type `winver`, press Enter.
+- A laptop with **Windows 10, version 1809 or newer**, with a webcam, mic, Wi‑Fi and Bluetooth. Built for an Intel Pentium with 8 GB RAM.
+- To check: press **Windows + R**, type `winver`, press Enter. **Settings → System → About → System type** says whether Windows is 64-bit or 32-bit.
+- 32-bit Windows works too, with a few things less. See [32-bit Windows](#32-bit-windows).
 - About 5 GB of free disk space. Internet isn't needed, not even for setup.
 - An **administrator** account on the laptop.
 - A Bluetooth soundbar (optional). Without one, the laptop speakers are used.
@@ -28,7 +29,7 @@ Only weather updates need internet. The last forecast stays on screen, marked wi
 
 ### 1. Install
 
-1. Download **[HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe)** and double-click it. You can also download it on another computer and bring it on a USB stick.
+1. Download **[HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe)** and double-click it. On 32-bit Windows, download **[HallHubSetup-32bit.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup-32bit.exe)** instead. You can also download it on another computer and bring it on a USB stick.
 2. Windows may say **"Windows protected your PC"**, because the installer isn't signed with a paid certificate. Click **More info → Run anyway**, then **Yes**.
 3. Click **Next** and **Install**. It takes about 5 to 10 minutes.
 4. It shows your **Wi‑Fi, camera and file sharing passwords**. Take a photo of them. You can see them again in **Hall Hub Settings**.
@@ -228,11 +229,23 @@ On the laptop, press **Alt + F4** to close the dashboard, then **Windows + R**. 
 powershell -NoExit -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/TheShubhamPathania/hall-hub-windows/main/installer/update.ps1 | iex"
 ```
 
-Click **Yes** when Windows asks. It downloads the newest version (about 1.6 GB, so it needs internet), checks it, installs it over the old one and opens the dashboard again. There's nothing else to do or change, and the same command works for every later update. If you already have the newest version, it says so and stops.
+Click **Yes** when Windows asks. It picks the 64-bit or 32-bit version by itself. It downloads the newest version (about 1.6 GB, less for 32-bit, so it needs internet), checks it, installs it over the old one and opens the dashboard again. There's nothing else to do or change, and the same command works for every later update. If you already have the newest version, it says so and stops.
 
 Your settings, passwords, to-do list, alarms, songs and recordings are kept.
 
-No internet on the laptop? Download the new [HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe) on another computer, bring it on a USB stick and double-click it.
+No internet on the laptop? Download the new [HallHubSetup.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup.exe) (or [HallHubSetup-32bit.exe](https://github.com/TheShubhamPathania/hall-hub-windows/releases/latest/download/HallHubSetup-32bit.exe)) on another computer, bring it on a USB stick and double-click it.
+
+## 32-bit Windows
+
+Some of the programs Hall Hub is built on aren't made for 32-bit Windows, so **HallHubSetup-32bit.exe** works without them:
+
+- **Voice**: it speaks with Windows' own voice instead of Piper's. The installer adds Windows' Hindi voice when the laptop has internet. Without it, replies are in English (it still understands Hindi). To add it later: **Settings → Time & Language → Speech → Add voices → Hindi**, then restart the laptop.
+- **No "Understand my own words" (AI)**: the fixed voice commands all work.
+- **Camera clips** are MPEG-4 video, up to 2 minutes each. QuickTime on a Mac and VLC play them; Safari may not. A clip cut off by a power cut doesn't play.
+- **Videos on the dashboard** still play, with OpenCV instead of PyAV.
+- A custom wake phrase model (`WAKE_MODEL`) isn't used. "Hey Magic" works as usual.
+
+If your laptop's **System type** says *x64-based processor*, it can run 64-bit Windows, which has everything. Your Windows licence works for both.
 
 ## Troubleshooting
 
@@ -269,4 +282,4 @@ Look at `C:\hall-hub\data\hotspot.log`. The hotspot is Windows' own **Mobile hot
 
 ## Building the installer
 
-GitHub builds and tests it on every push. Pushing a tag such as `v1.0.1` publishes it as a release. By hand, on Windows with Inno Setup 6: run `installer\build.ps1`, then compile `installer\hallhub.iss`.
+GitHub builds and tests both installers on every push; the 32-bit one is tested on 64-bit Windows, as GitHub has no 32-bit machines. Pushing a tag such as `v1.0.1` publishes them as a release. By hand, on Windows with Inno Setup 6: run `installer\build.ps1`, then compile `installer\hallhub.iss`. For 32-bit: `installer\build.ps1 -Bits 32`, then `iscc /DBits32 installer\hallhub.iss`.

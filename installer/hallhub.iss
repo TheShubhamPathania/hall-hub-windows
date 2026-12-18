@@ -2,6 +2,7 @@
 #ifndef Version
   #define Version "1.0.0"
 #endif
+; iscc /DBits32 builds HallHubSetup-32bit.exe from build\files made by build.ps1 -Bits 32
 
 [Setup]
 AppId={{6B0E0E0B-3B55-4A0C-9C0B-4B1B7C1C7A10}
@@ -16,10 +17,16 @@ DisableWelcomePage=no
 DefaultGroupName=Hall Hub
 PrivilegesRequired=admin
 MinVersion=10.0.17763
+#ifndef Bits32
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 OutputDir=..\build
+#ifdef Bits32
+OutputBaseFilename=HallHubSetup-32bit
+#else
 OutputBaseFilename=HallHubSetup
+#endif
 SetupIconFile=hallhub.ico
 UninstallDisplayIcon={app}\hallhub.ico
 WizardStyle=modern
@@ -45,7 +52,7 @@ Type: files; Name: "{app}\setup.ps1"
 [Files]
 Source: "..\build\files\*"; DestDir: "{app}"; Excludes: "\config.py,*.gguf"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; the AI model is already as small as it gets
-Source: "..\build\files\models\*.gguf"; DestDir: "{app}\models"; Flags: ignoreversion nocompression
+Source: "..\build\files\models\*.gguf"; DestDir: "{app}\models"; Flags: ignoreversion nocompression skipifsourcedoesntexist
 Source: "..\build\files\config.py"; DestDir: "{app}"; Flags: onlyifdoesntexist
 
 [Icons]
@@ -59,7 +66,7 @@ Name: "{group}\Camera recordings"; Filename: "{app}\recordings"
 
 [UninstallRun]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\run.py"" --stop"; WorkingDir: "{app}"; RunOnceId: "StopHub"; Flags: runhidden
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
+Filename: "{sysnative}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\remove.ps1"""; RunOnceId: "Undo"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"
@@ -74,7 +81,8 @@ var
 
 function PowerShell(const Arguments: String; var Code: Integer): Boolean;
 begin
-  Result := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { the 64-bit PowerShell, also when the 32-bit installer runs on 64-bit Windows }
+  Result := Exec(ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass ' + Arguments, '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function InitializeSetup: Boolean;
@@ -111,7 +119,7 @@ procedure OpenSignIn(Sender: TObject);
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  Exec(ExpandConstant('{sysnative}\netplwiz.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure InitializeWizard;

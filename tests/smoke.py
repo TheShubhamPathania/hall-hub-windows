@@ -15,7 +15,10 @@ HOME = Path(r"C:\hall-hub")
 sys.path.insert(0, str(HOME))
 sys.stdout.reconfigure(encoding="utf-8")
 
-import av                            # noqa: E402
+try:
+    import av                        # noqa: E402  (not on 32-bit Windows)
+except ImportError:
+    av = None
 import cv2                           # noqa: E402
 import numpy as np                   # noqa: E402
 from vosk import KaldiRecognizer, Model   # noqa: E402
@@ -47,12 +50,17 @@ def recognise(model, samples):
 
 def test_speech():
     english, hindi_model = Model(str(HOME / config.VOSK_MODEL)), Model(str(HOME / config.VOSK_HINDI_MODEL))
+    print("Voices:", "Piper" if winsys.PIPER else "Windows'", "| Hindi:", winsys.can_speak_hindi())
     # a computer voice is harder to recognise than a person, so most have to work, not all
     for model, voice, parse, lines in (
             (english, config.VOICE, hub.english_parse,
              ("what time is it", "play music", "tell me a joke", "what's the weather", "set a timer for ten minutes")),
             (hindi_model, config.HINDI_VOICE, hindi.parse,
              ("अगला गाना", "गाना चलाओ", "मौसम कैसा है", "कितने बजे हैं", "पांच मिनट का टाइमर लगाओ"))):
+        if parse is hindi.parse and not winsys.can_speak_hindi():
+            print("No Hindi voice on this Windows (32-bit uses Windows' own), so Hindi isn't spoken here")
+            assert not hub.HINDI, "replies must be in English without a Hindi voice"
+            continue
         understood = 0
         for line in lines:
             for _ in range(3):           # Piper says it a little differently each time
@@ -72,6 +80,10 @@ def test_speech():
 
 def test_own_words():
     """The AI model's server, with the instructions ai.py gives it."""
+    if not ai.server_command():
+        print("Not on 32-bit Windows")
+        assert not winsys.PIPER, "the 64-bit version must have the AI"
+        return
     server = subprocess.Popen(ai.server_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     config.AI_COMMANDS = True
     try:
@@ -183,6 +195,12 @@ def test_music():
 
 def make_video(path, codec, audio, rate=25, seconds=40):
     """A clip whose brightness says which second it is."""
+    if av is None:                   # 32-bit Windows: the build machine's ffmpeg makes it
+        level = f"floor(T)*6"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=s=640x360:r={rate}:d={seconds},format=rgb24,"
+                        f"geq=r='{level}':g='{level}':b='{level}'", "-f", "lavfi", "-i", f"anullsrc=r=44100:cl=stereo",
+                        "-t", str(seconds), "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", audio, str(path)], check=True)
+        return
     with av.open(str(path), "w") as file:
         picture = file.add_stream(codec, rate=rate)
         picture.width, picture.height, picture.pix_fmt = 640, 360, "yuv420p"
@@ -267,7 +285,7 @@ def test_camera():
     codec = int(video.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, "little")
     print("Clip:", clip, clip.stat().st_size, "bytes,", frames, "frames,", codec)
     assert frames > 40
-    assert codec.lower() in (b"h264", b"avc1"), codec
+    assert codec.lower() in ((b"h264", b"avc1") if camera.av else (b"mp4v", b"fmp4")), codec
     seconds = frames / video.get(cv2.CAP_PROP_FPS)
     assert abs(seconds - 56 / camera.FPS) < 0.5, f"plays at the wrong speed: {seconds} s"
 

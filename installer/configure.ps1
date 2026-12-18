@@ -57,7 +57,7 @@ Step 'Files'
 # You can change everything in here; the passwords are only for you and administrators
 Run icacls.exe $Dir /grant "${Me}:(OI)(CI)M" /Q
 Run icacls.exe "$Dir\data" /inheritance:r /grant:r "${Me}:(OI)(CI)F" '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q
-$runtime = "$Dir\vc_redist.x64.exe"
+$runtime = "$Dir\vc_redist.exe"
 $code = (Start-Process $runtime -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru).ExitCode
 if ($code -notin 0, 1638, 3010) { throw "Installing the Visual C++ runtime failed with code $code" }
 Remove-Item $runtime -ErrorAction SilentlyContinue
@@ -74,6 +74,14 @@ Optional 'Allowing the camera and microphone' {
                          "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$device\NonPackaged") {
             if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
             Set-ItemProperty $key Value 'Allow'
+        }
+    }
+}
+
+if (-not [Environment]::Is64BitOperatingSystem) {
+    Optional 'Adding the Hindi voice (needs internet; English is used without it)' {
+        foreach ($part in @('Language.TextToSpeech~~~hi-IN~0.0.1.0')) {
+            if ((Get-WindowsCapability -Online -Name $part).State -ne 'Installed') { Add-WindowsCapability -Online -Name $part | Out-Null }
         }
     }
 }

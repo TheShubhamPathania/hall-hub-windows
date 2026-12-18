@@ -9,7 +9,6 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-import av
 import cv2
 from flask import Flask, Response, request
 
@@ -46,14 +45,24 @@ class Motion:
         return cv2.countNonZero(cv2.threshold(changed, 25, 255, cv2.THRESH_BINARY)[1]) >= config.MOTION_PIXELS
 
 
+try:
+    import av                        # not on 32-bit Windows
+except ImportError:
+    av = None
+
+
+def new_clip_path():
+    day = CLIPS / time.strftime("%Y-%m-%d")
+    day.mkdir(parents=True, exist_ok=True)
+    return day / time.strftime("%H-%M-%S.mp4")
+
+
 class Clip:
     """One .mp4 in H.264, which iPhones and Macs play. It's written so that it still plays if
     the power goes off halfway."""
 
     def __init__(self, size, start):
-        day = CLIPS / time.strftime("%Y-%m-%d")
-        day.mkdir(parents=True, exist_ok=True)
-        self.path = day / time.strftime("%H-%M-%S.mp4")
+        self.path = new_clip_path()
         self.start, self.last = start, -1
         self.file = av.open(str(self.path), "w", options={"movflags": "hybrid_fragmented"})
         self.video = self.file.add_stream("libx264", rate=FPS, options={"preset": "veryfast", "crf": "26"})
@@ -75,6 +84,30 @@ class Clip:
         print("Recording finished", flush=True)
 
 
+class OpenCVClip:
+    """32-bit Windows has no PyAV, so OpenCV writes the clip: MPEG-4 video, which a Mac's
+    QuickTime and VLC play. A clip cut off by a power cut doesn't play, so clips are kept short."""
+    MAX_SECONDS = 120
+
+    def __init__(self, size, start):
+        self.path = new_clip_path()
+        self.start, self.written = start, 0
+        self.file = cv2.VideoWriter(str(self.path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"mp4v"), FPS, size)
+        if not self.file.isOpened():
+            raise OSError(f"Can't write {self.path}")
+        print("Recording", self.path, flush=True)
+
+    def write(self, image, when):
+        # a constant frame rate: repeat a frame for a gap, so the clip keeps time with the clock
+        for _ in range(round((when - self.start) * FPS) + 1 - self.written):     # none when ahead
+            self.file.write(image)
+            self.written += 1
+
+    def close(self):
+        self.file.release()
+        print("Recording finished", flush=True)
+
+
 class Recorder:
     def __init__(self):
         self.motion = Motion()
@@ -85,11 +118,12 @@ class Recorder:
     def add(self, frame, moving, now):
         if moving:
             self.last_motion = now
-        if self.clip and (now - self.last_motion > QUIET_SECONDS or now - self.started > MAX_CLIP_SECONDS):
+        longest = MAX_CLIP_SECONDS if av else OpenCVClip.MAX_SECONDS
+        if self.clip and (now - self.last_motion > QUIET_SECONDS or now - self.started > longest):
             self.close()
         if moving and not self.clip:
             self.started = now
-            self.clip = Clip((frame.shape[1], frame.shape[0]), self.before[0][1] if self.before else now)
+            self.clip = (Clip if av else OpenCVClip)((frame.shape[1], frame.shape[0]), self.before[0][1] if self.before else now)
             while self.before:
                 self.clip.write(*self.before.popleft())
         if self.clip:

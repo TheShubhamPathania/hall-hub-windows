@@ -1,6 +1,8 @@
 """The Windows side of Hall Hub: sound, volume, screen, battery, the Bluetooth soundbar and
 the pipe to the music player. hub.py calls these and has no Windows code of its own."""
 import ctypes
+import functools
+import importlib.util
 import os
 import re
 import subprocess
@@ -14,6 +16,10 @@ DATA = BASE / "data"
 MPV = BASE / "mpv" / "mpv.exe"
 MPV_PIPE = r"\\.\pipe\hallhub-mpv"
 NO_WINDOW = 0x08000000               # CREATE_NO_WINDOW: no black console windows popping up
+# Windows' own PowerShell: Sysnative is how a 32-bit program reaches the 64-bit one on 64-bit Windows
+POWERSHELL = next((str(p) for p in (Path(os.environ.get("SystemRoot", r"C:\Windows"), folder, r"WindowsPowerShell\v1.0\powershell.exe")
+                                    for folder in ("Sysnative", "System32")) if p.is_file()), "powershell")
+PIPER = importlib.util.find_spec("piper") is not None     # not on 32-bit Windows, which uses Windows' own voices
 
 
 def user_folder(name):
@@ -85,8 +91,10 @@ def play_wav(path, wait=True):
 
 
 def speak_to_wav(text, voice, wav):
-    """Turn text into speech with Piper. True if it worked."""
+    """Turn text into speech with Piper, or with Windows' own voice where Piper isn't installed. True if it worked."""
     Path(wav).unlink(missing_ok=True)
+    if not PIPER:
+        return windows_speech(text, wav)
     env = dict(os.environ, PYTHONUTF8="1")     # otherwise Hindi text is garbled on its way to Piper
     python = BASE / "python" / "python.exe"
     done = subprocess.run([str(python), "-m", "piper", "-m", str(voice), "-f", str(wav)],
@@ -95,6 +103,78 @@ def speak_to_wav(text, voice, wav):
     if done.returncode:
         print("Speech failed:", done.stderr.decode("utf-8", "replace")[-500:], flush=True)
     return done.returncode == 0 and Path(wav).is_file()
+
+
+# Windows' own voices: the newer ones (Settings → Time & Language → Speech) and the older ones
+VOICE_LISTS = (r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices")
+ENGLISH, HINDI = 0x09, 0x39          # the language part of a Windows language number
+
+
+def windows_voices():
+    """[(voice, [language numbers])], the newer voices first."""
+    com()
+    from comtypes import COMError
+    from comtypes.client import CreateObject
+    found = []
+    for place in VOICE_LISTS:
+        try:
+            category = CreateObject("SAPI.SpObjectTokenCategory")
+            category.SetId(place, False)
+            voices = category.EnumerateTokens()
+        except (COMError, OSError):      # this list isn't on this Windows
+            continue
+        for i in range(voices.Count):
+            voice = voices.Item(i)
+            try:
+                found.append((voice, [int(code, 16) for code in voice.GetAttribute("Language").split(";") if code]))
+            except (COMError, OSError, ValueError):
+                continue
+    return found
+
+
+def pick_voice(hindi):
+    """Windows' Hindi voice, or its English one (an Indian one if there is), or None."""
+    voices = windows_voices()
+    if hindi:
+        return next((voice for voice, codes in voices if any(c & 0x3FF == HINDI for c in codes)), None)
+    return next((voice for voice, codes in voices if 0x4009 in codes), None) or \
+        next((voice for voice, codes in voices if any(c & 0x3FF == ENGLISH for c in codes)), None)
+
+
+@functools.lru_cache
+def can_speak_hindi():
+    """Piper always can. Windows only once its Hindi voice is added (the installer tries, which needs internet)."""
+    try:
+        return PIPER or pick_voice(hindi=True) is not None
+    except Exception as error:           # COM errors come in many types
+        print("Couldn't list Windows' voices:", error, flush=True)
+        return False
+
+
+def windows_speech(text, wav):
+    from comtypes import COMError
+    from comtypes.client import CreateObject
+    hindi = any("\u0900" <= ch <= "\u097f" for ch in text)
+    try:
+        voice = pick_voice(hindi)
+        if voice is None:
+            print("Speech failed: Windows has no", "Hindi" if hindi else "English", "voice", flush=True)
+            return False
+        speaker, picture = CreateObject("SAPI.SpVoice"), CreateObject("SAPI.SpAudioFormat")
+        speaker.Voice = voice
+        picture.Type = 22                # 22 kHz, 16 bit, mono
+        stream = CreateObject("SAPI.SpFileStream")
+        stream.Format = picture
+        stream.Open(str(wav), 3, False)  # 3: make a new file
+        try:
+            speaker.AudioOutputStream = stream
+            speaker.Speak(text, 0)
+        finally:
+            stream.Close()
+    except (COMError, OSError) as error:
+        print("Speech failed:", error, flush=True)
+        return False
+    return Path(wav).is_file()
 
 
 def com():
@@ -131,12 +211,13 @@ def set_volume(percent, microphone=False):
 def microphone_blocked():
     """True when a switch in Windows' microphone privacy settings keeps Hall Hub from listening."""
     import winreg
+    seen = winreg.KEY_READ | winreg.KEY_WOW64_64KEY     # the 64-bit settings, also for 32-bit Python on 64-bit Windows
     store = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
     for root, name in ((winreg.HKEY_LOCAL_MACHINE, store), (winreg.HKEY_CURRENT_USER, store),
                        (winreg.HKEY_CURRENT_USER, store + r"\NonPackaged"),                  # all desktop apps
                        (winreg.HKEY_CURRENT_USER, store + "\\NonPackaged\\" + sys.executable.replace("\\", "#"))):
         try:
-            with winreg.OpenKey(root, name) as key:
+            with winreg.OpenKey(root, name, 0, seen) as key:
                 if winreg.QueryValueEx(key, "Value")[0] == "Deny":
                     return True
         except OSError:                  # never set, which means allowed
@@ -205,7 +286,7 @@ def modern_standby():
 
 
 def set_brightness(percent):
-    subprocess.run(["powershell", "-NoProfile", "-Command",
+    subprocess.run([POWERSHELL, "-NoProfile", "-Command",
                     "Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | "
                     f"ForEach-Object {{ $_.WmiSetBrightness(1, {int(percent)}) }}"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, creationflags=NO_WINDOW)

@@ -1,5 +1,6 @@
-# Builds HallHubSetup.exe, installs it on a clean Windows machine and tests what it installed.
-# Pushing a tag such as v1.0.1 then publishes that same file as a release.
+# Builds HallHubSetup.exe (64-bit Windows) and HallHubSetup-32bit.exe, installs each on a clean
+# Windows machine and tests what it installed. Pushing a tag such as v1.0.1 then publishes both
+# files as a release. The 32-bit one is tested on 64-bit Windows, as GitHub has no 32-bit machines.
 name: Windows installer
 on:
   push:
@@ -12,36 +13,51 @@ permissions:
 jobs:
   installer:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [64, 32]
+    env:
+      SETUP: build\HallHubSetup${{ matrix.bits == 32 && '-32bit' || '' }}.exe
+      HALLHUB_BITS: ${{ matrix.bits }}
     defaults:
       run:
         shell: powershell
     steps:
       - uses: actions/checkout@v5
       - name: Collect everything
-        run: .\installer\build.ps1
+        run: .\installer\build.ps1 -Bits ${{ matrix.bits }}
       - name: Build the installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0' }
-          & $iscc /Qp "/DVersion=$version" installer\hallhub.iss
+          $only32 = if ($env:HALLHUB_BITS -eq '32') { '/DBits32' } else { '/DBits64' }
+          & $iscc /Qp "/DVersion=$version" $only32 installer\hallhub.iss
           if ($LASTEXITCODE) { exit 1 }
-          Get-Item build\HallHubSetup.exe | Format-List Length
+          Get-Item $env:SETUP | Format-List Length
       - uses: actions/upload-artifact@v4
         with:
-          name: HallHubSetup
-          path: build/HallHubSetup.exe
+          name: HallHubSetup-${{ matrix.bits }}
+          path: ${{ env.SETUP }}
           compression-level: 0
           retention-days: 5
       - name: Install
         run: |
-          $p = Start-Process build\HallHubSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\install.log' -Wait -PassThru
+          $p = Start-Process $env:SETUP '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\install.log' -Wait -PassThru
           if ($p.ExitCode) { Get-Content build\install.log -Tail 40; throw "exit code $($p.ExitCode)" }
           if (-not (Select-String '^Finished' C:\hall-hub\data\setup.log)) { throw 'setting up Windows failed' }
           Get-Content C:\hall-hub\data\summary.txt
+      - name: Make test videos without PyAV (32-bit)
+        if: matrix.bits == 32
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
       - name: Test
-        run: C:\hall-hub\python\python.exe -X utf8 tests\smoke.py
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + $env:Path
+          $bits = & C:\hall-hub\python\python.exe -c "import struct; print(struct.calcsize('P') * 8)"
+          if ($bits -ne $env:HALLHUB_BITS) { throw "the installed Python is $bits-bit" }
+          C:\hall-hub\python\python.exe -X utf8 tests\smoke.py
       - name: File sharing
         run: |
           $password = (Get-Content C:\hall-hub\data\files-password.txt -Raw).Trim()
@@ -63,7 +79,7 @@ jobs:
           # as left by version 1.0, which had no videos yet
           $old = [IO.File]::ReadAllText('C:\hall-hub\config.py') -replace '(?m)^VIDEO_DIR.*$', ''
           [IO.File]::WriteAllText('C:\hall-hub\config.py', "$old`n# my own change")
-          $p = Start-Process build\HallHubSetup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\update.log' -Wait -PassThru
+          $p = Start-Process $env:SETUP '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=build\update.log' -Wait -PassThru
           if ($p.ExitCode) { Get-Content build\update.log -Tail 40; throw "exit code $($p.ExitCode)" }
           if (-not (Select-String '^Finished' C:\hall-hub\data\setup.log)) { throw 'setting up Windows failed' }
           $after = Get-Content C:\hall-hub\data\*-password.txt, C:\hall-hub\data\settings.json -Raw
@@ -84,14 +100,26 @@ jobs:
       - name: The update command from the README (installs the newest release)
         if: github.ref_type != 'tag'
         run: |
+          $release = Invoke-RestMethod https://api.github.com/repos/${{ github.repository }}/releases/latest -Headers @{ Authorization = "Bearer ${{ github.token }}" }
+          $name = Split-Path $env:SETUP -Leaf
+          if (-not ($release.assets.name -contains $name)) { Write-Host "The newest release has no $name yet"; exit 0 }
           $script = Get-Content installer\update.ps1 -Raw
           $script | Invoke-Expression
           if (-not (Test-Path C:\hall-hub\run.py)) { throw 'nothing was installed' }
           $again = $script | Invoke-Expression 6>&1 | Out-String
           if ($again -notmatch 'already the newest') { throw "a second run should do nothing: $again" }
+  publish:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: HallHubSetup-*
+          merge-multiple: true
       - name: Publish
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME build\HallHubSetup.exe --title "Hall Hub $env:GITHUB_REF_NAME" --notes "Download **HallHubSetup.exe** below and double-click it. If Windows says it protected your PC, click **More info**, then **Run anyway**."
+          gh release create "$GITHUB_REF_NAME" HallHubSetup.exe HallHubSetup-32bit.exe --repo "$GITHUB_REPOSITORY" --title "Hall Hub $GITHUB_REF_NAME" \
+            --notes "Download **HallHubSetup.exe** below and double-click it. For 32-bit Windows, download **HallHubSetup-32bit.exe** instead. If Windows says it protected your PC, click **More info**, then **Run anyway**."

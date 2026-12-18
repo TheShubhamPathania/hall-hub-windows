@@ -108,14 +108,14 @@ def use_new_settings():
 def share_folders():
     """Share the newly picked folders. Only an administrator may, so Windows asks for permission."""
     script = f'-NoProfile -ExecutionPolicy Bypass -File "{BASE}\\share.ps1"'
-    if ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", script, None, 0) <= 32:
+    if ctypes.windll.shell32.ShellExecuteW(None, "runas", winsys.POWERSHELL, script, None, 0) <= 32:
         log("The new folder isn't shared with phones and Macs: permission wasn't given")
 
 
 def hotspot_command():
     if not config.HOTSPOT_NAME:
         return None
-    return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(BASE / "hotspot.ps1"),
+    return [winsys.POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(BASE / "hotspot.ps1"),
             "-Name", config.HOTSPOT_NAME, "-PasswordFile", str(DATA / "hotspot-password.txt")]
 
 

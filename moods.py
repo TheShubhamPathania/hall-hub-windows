@@ -4,6 +4,10 @@ Open source models from the Music Technology Group (Universitat Pompeu Fabra) do
 onnxruntime: one turns the sound into numbers, the others turn those into moods. Their licence,
 CC BY-NC-SA 4.0, allows use at home but not in something that is sold.
 """
+import importlib.util
+import subprocess
+import tempfile
+import wave
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,6 +27,8 @@ def available():
 
 def read_sound(path):
     """Parts from the middle of the song, as 16 kHz mono samples."""
+    if importlib.util.find_spec("av") is None:       # 32-bit Windows
+        return read_with_player(path)
     import av
     with av.open(str(path)) as file:
         stream = file.streams.audio[0]
@@ -40,6 +46,35 @@ def read_sound(path):
                     break
             if got:
                 parts.append(np.concatenate(got)[:want])
+    return parts
+
+
+def read_with_player(path):
+    """read_sound() with the music player, which writes each part to a .wav file."""
+    import mutagen
+    import winsys
+    try:
+        length = mutagen.File(path).info.length
+    except Exception:                    # not a kind mutagen knows, or damaged; mutagen has many error types
+        length = 0
+    long = length > 2 * PARTS * PART_SECONDS
+    starts = [length * (i + 1) / (PARTS + 1) for i in range(PARTS)] if long else [0]
+    parts = []
+    with tempfile.TemporaryDirectory() as folder:
+        for i, start in enumerate(starts):
+            out = Path(folder, f"{i}.wav")
+            subprocess.run([str(winsys.MPV), "--no-config", "--no-video", "--really-quiet", "--ao=pcm", f"--ao-pcm-file={out}",
+                            "--audio-channels=mono", f"--audio-samplerate={RATE}", "--audio-format=s16",
+                            f"--start={start:.1f}", f"--length={PART_SECONDS if long else PART_SECONDS * PARTS}", str(path)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=300, creationflags=winsys.NO_WINDOW)
+            try:
+                with wave.open(str(out)) as sound:
+                    samples = np.frombuffer(sound.readframes(sound.getnframes()), "int16")
+            except (OSError, EOFError, wave.Error):      # the player couldn't read the song
+                continue
+            if len(samples):
+                parts.append(samples.astype("float32") / 32768)
     return parts
 
 

@@ -7,6 +7,7 @@ offline. Internet, when there is some, is only used to refresh the weather.
 import datetime
 import difflib
 import hashlib
+import importlib.util
 import json
 import logging
 import math
@@ -55,7 +56,7 @@ AUDIO_EXT = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma"}
 VIDEO_EXT = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".3gp", ".flv", ".ts", ".vob"}
 PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 WAKE_NAME = config.WAKE_PHRASES[0].title()          # "Hey Magic"
-HINDI = config.REPLY_LANGUAGE == "hindi"
+HINDI = config.REPLY_LANGUAGE == "hindi" and winsys.can_speak_hindi()     # English until Windows has a Hindi voice
 CITY = config.CITY_HINDI if HINDI else config.CITY
 
 state = {"status": "Starting…", "heard": "", "reply": "", "weather": None, "online": False, "screen": "on",
@@ -1719,7 +1720,7 @@ def ask_ai(heard):
     """The language model's idea of what was meant, or None. It knows English best, so words
     that are clearly Hindi aren't sent: the English speech model only hears nonsense in them."""
     text = heard.get("en", "")
-    if not config.AI_COMMANDS or not text or HINDI_SENTENCE.search(hindi.normalise(heard.get("hi", ""))):
+    if not config.AI_COMMANDS or not ai.server_command() or not text or HINDI_SENTENCE.search(hindi.normalise(heard.get("hi", ""))):
         return None
     set_state(status="Thinking…")
     began = time.time()
@@ -1779,7 +1780,7 @@ class WakeListener:
     def __init__(self, english_model):
         custom = BASE / config.WAKE_MODEL if config.WAKE_MODEL else None
         self.oww = self.rec = None
-        if custom and custom.is_file():
+        if custom and custom.is_file() and importlib.util.find_spec("openwakeword"):      # not on 32-bit Windows
             from openwakeword.model import Model
             self.oww = Model(wakeword_models=[str(custom)], inference_framework="onnx")
             print("Wake phrase: custom model", custom.name, flush=True)
@@ -2061,7 +2062,8 @@ def api_settings():
         print("Couldn't list the speakers:", error, flush=True)
         speakers = []
     name = socket.gethostname().lower()
-    return jsonify(values=saved_settings.current(), hotspot_password=secret("hotspot"), speakers=speakers, access=[
+    can = {"piper": winsys.PIPER, "ai": bool(ai.server_command()), "hindi_voice": winsys.can_speak_hindi()}   # 32-bit Windows has less
+    return jsonify(values=saved_settings.current(), hotspot_password=secret("hotspot"), speakers=speakers, can=can, access=[
         ["Dashboard", f"http://{name}.local:8000 or http://192.168.137.1:8000"],
         ["Live camera", f"http://{name}.local:8081 (user: hall, password: {secret('camera')})"],
         ["Files", f"smb://{name}.local (user: hallfiles, password: {secret('files')})"]])

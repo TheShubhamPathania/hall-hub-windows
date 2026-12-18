@@ -1,5 +1,8 @@
 # Collects everything Hall Hub needs into build\files, so the installer needs no internet.
 # Runs on the build machine (see .github/workflows/windows.yml), not on the laptop.
+# -Bits 32 builds for 32-bit Windows: no AI, Windows' own voices instead of Piper, and OpenCV and
+# the music player instead of PyAV, because those programs aren't made for 32-bit Windows.
+param([ValidateSet(64, 32)][int]$Bits = 64)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Root = Split-Path $PSScriptRoot
@@ -32,13 +35,14 @@ foreach ($file in 'hub.py', 'hindi.py', 'library.py', 'ai.py', 'moods.py', 'wins
 Copy-Item "$PSScriptRoot\configure.ps1", "$PSScriptRoot\share.ps1", "$PSScriptRoot\remove.ps1", "$PSScriptRoot\hallhub.ico" $Dir -Force
 
 Step 'Installing Python and the music player'
-$runtime = "$Dir\vc_redist.x64.exe"
-Download 'https://aka.ms/vs/17/release/vc_redist.x64.exe' $runtime
+$runtime = "$Dir\vc_redist.exe"
+Download "https://aka.ms/vs/17/release/vc_redist.$(if ($Bits -eq 32) { 'x86' } else { 'x64' }).exe" $runtime
 if ((Get-AuthenticodeSignature $runtime).Status -ne 'Valid') { throw 'The Visual C++ download is damaged. Build again.' }
 
 if (-not (Test-Path "$Dir\python\python.exe")) {
     $zip = "$env:TEMP\hallhub-python.zip"
-    Download 'https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg' $zip '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8'
+    if ($Bits -eq 32) { Download 'https://api.nuget.org/v3-flatcontainer/pythonx86/3.12.10/pythonx86.3.12.10.nupkg' $zip '49abd1c405addfd41cf955c2a2a7abcc3c3ee06e8b8013c70a71f61680aed208' }
+    else { Download 'https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg' $zip '0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8' }
     $unpacked = "$env:TEMP\hallhub-python"
     Remove-Item $unpacked -Recurse -Force -ErrorAction SilentlyContinue
     Expand-Archive $zip $unpacked
@@ -48,20 +52,26 @@ if (-not (Test-Path "$Dir\python\python.exe")) {
 }
 if (-not (Test-Path "$Dir\mpv\mpv.exe")) {
     $zip = "$env:TEMP\hallhub-mpv.zip"
-    Download 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip' $zip 'c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd'
+    if ($Bits -eq 32) { Download 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-i686-w64-mingw32.zip' $zip 'af2e344e617f6af3ac7d9e03c55251b22e9797c354ad9ebc6d3b6c13bd39b2d9' }
+    else { Download 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip' $zip 'c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd' }
     Expand-Archive $zip "$Dir\mpv" -Force
     Remove-Item $zip
 }
 
 Step 'Installing Python packages'
 $python = "$Dir\python\python.exe"
-Run $python -m pip install --disable-pip-version-check --no-warn-script-location -r "$Root\requirements.txt"
-# openwakeword is only for a custom wake phrase model; its own list asks for packages that aren't needed
-Run $python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps openwakeword==0.6.0
+if ($Bits -eq 32) {
+    Run $python -m pip install --disable-pip-version-check --no-warn-script-location -r "$Root\requirements-32bit.txt"
+} else {
+    Run $python -m pip install --disable-pip-version-check --no-warn-script-location -r "$Root\requirements.txt"
+    # openwakeword is only for a custom wake phrase model; its own list asks for packages that aren't needed
+    Run $python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps openwakeword==0.6.0
+}
 
 # ---------- the AI model for commands in your own words ----------
 Step 'Downloading the AI model'
-if (-not (Test-Path "$Dir\llama\llama-server.exe")) {
+if ($Bits -eq 32) { Write-Host 'Not for 32-bit Windows: llama.cpp is only made for 64-bit' }
+elseif (-not (Test-Path "$Dir\llama\llama-server.exe")) {
     $zip = "$env:TEMP\hallhub-llama.zip"
     Download 'https://github.com/ggml-org/llama.cpp/releases/download/b13304/llama-b13304-bin-win-cpu-x64.zip' $zip '8faafd3b3c02daf102bfcfba21714a6299b1d71511fea34f28cf6c262e90dead'
     Expand-Archive $zip "$Dir\llama" -Force
@@ -70,7 +80,7 @@ if (-not (Test-Path "$Dir\llama\llama-server.exe")) {
     Get-ChildItem "$Dir\llama\*.exe" -Exclude 'llama-server.exe' | Remove-Item
 }
 $model = "$Dir\models\qwen3-1.7b-q4_k_m.gguf"
-if (-not (Test-Path $model)) {
+if ($Bits -eq 64 -and -not (Test-Path $model)) {
     New-Item -ItemType Directory -Force "$Dir\models" | Out-Null
     Download 'https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf' $model 'b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897'
 }
@@ -102,7 +112,7 @@ foreach ($model in 'vosk-model-small-en-in-0.4', 'vosk-model-small-hi-0.22') {
     }
 }
 $voices = 'https://huggingface.co/rhasspy/piper-voices/resolve/main'
-$wanted = @{ 'en_US-lessac-medium' = 'en/en_US/lessac'; 'hi_IN-priyamvada-medium' = 'hi/hi_IN/priyamvada'; 'hi_IN-rohan-medium' = 'hi/hi_IN/rohan' }
+$wanted = if ($Bits -eq 32) { @{} } else { @{ 'en_US-lessac-medium' = 'en/en_US/lessac'; 'hi_IN-priyamvada-medium' = 'hi/hi_IN/priyamvada'; 'hi_IN-rohan-medium' = 'hi/hi_IN/rohan' } }    # 32-bit: Windows' own voices
 foreach ($voice in $wanted.Keys) {
     foreach ($ending in '.onnx', '.onnx.json') {
         if (-not (Test-Path "$Dir\$voice$ending")) { Download "$voices/$($wanted[$voice])/medium/$voice$ending" "$Dir\$voice$ending" }
